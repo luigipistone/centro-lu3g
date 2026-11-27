@@ -36,6 +36,28 @@ test('November continues from Monday 30 into December and December into January'
     assert.equal(state.buildCalendarGrid(2026, 10).at(-6).date, '2026-12-01');
 });
 
+test('consecutive sections contain every date once and continue on Monday', () => {
+    for (let year = 2024; year <= 2030; year++) {
+        for (let month = 0; month < 12; month++) {
+            const sections = [-1, 0, 1].map(delta => {
+                const date = new Date(year, month + delta, 1);
+                return state.buildCalendarGrid(date.getFullYear(), date.getMonth(), delta > -1);
+            });
+            const dates = sections.flat().filter(cell => !cell.empty).map(cell => cell.date);
+            assert.equal(new Set(dates).size, dates.length);
+            dates.slice(1).forEach((date, index) => assert.equal(date, addDays(dates[index], 1)));
+            for (const cells of sections.slice(1)) {
+                assert.equal(cells[0].weekday, 0);
+                assert.equal(cells[0].weekIndex, 0);
+                assert.equal(cells.length % 7, 0);
+                assert.ok(cells.every(cell => cell.taskSlots[0].id === cell.date));
+            }
+        }
+    }
+    assert.equal(state.buildCalendarGrid(2026, 11, true)[0].date, '2026-12-07');
+    assert.equal(state.buildCalendarGrid(2027, 0, true)[0].date, '2027-01-04');
+});
+
 test('multi-day bars cross the month boundary without restarting and drops keep duration', () => {
     const cells = state.buildCalendarGrid(2026, 10);
     const ctx = { addDays, daysBetween, compactWeekend: { value: false } };

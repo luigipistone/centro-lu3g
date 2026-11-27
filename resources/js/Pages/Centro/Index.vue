@@ -2730,19 +2730,21 @@ const calendarMonthSections = computed(() => [-1, 0, 1].map((delta) => {
         year,
         month,
         label: `${monthNames[month]} ${year}`,
-        cells: buildCalendarGrid(year, month),
+        cells: buildCalendarGrid(year, month, delta > -1),
     };
 }));
 
-function buildCalendarGrid(year, month) {
+function buildCalendarGrid(year, month, continuesPreviousMonth = false) {
     const days = new Date(year, month + 1, 0).getDate();
     const offset = (new Date(year, month, 1).getDay() + 6) % 7;
     const cells = [];
-    for (let index = 0; index < offset; index += 1) {
+    for (let index = 0; !continuesPreviousMonth && index < offset; index += 1) {
         cells.push({ key: `empty-${index}`, empty: true });
     }
     const trailingDays = (7 - ((offset + days) % 7)) % 7;
-    for (let day = 1; day <= days + trailingDays; day += 1) {
+    // The previous section already contains this month's opening partial week.
+    const firstDay = continuesPreviousMonth && offset > 0 ? 8 - offset : 1;
+    for (let day = firstDay; day <= days + trailingDays; day += 1) {
         const cellDate = new Date(year, month, day);
         const date = formatCalendarDate(cellDate.getFullYear(), cellDate.getMonth(), cellDate.getDate());
         const weekday = (cellDate.getDay() + 6) % 7;
@@ -2816,9 +2818,10 @@ function centerCalendarScroll() {
         const today = new Date();
         const showingCurrentMonth = calendarYear.value === today.getFullYear() && calendarMonth.value === today.getMonth();
         const todayCell = showingCurrentMonth
-            ? currentMonth?.querySelector(`[data-calendar-date="${formatCalendarDate(today.getFullYear(), today.getMonth(), today.getDate())}"]`)
+            ? element.querySelector(`[data-calendar-date="${formatCalendarDate(today.getFullYear(), today.getMonth(), today.getDate())}"]`)
             : null;
-        const target = todayCell || currentMonth;
+        const firstMonthDay = element.querySelector(`[data-calendar-date="${formatCalendarDate(calendarYear.value, calendarMonth.value, 1)}"]`);
+        const target = todayCell || firstMonthDay || currentMonth;
         element.scrollTop = target
             ? target.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop
             : element.scrollHeight / 3;
