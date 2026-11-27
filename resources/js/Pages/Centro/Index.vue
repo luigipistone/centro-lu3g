@@ -2704,7 +2704,7 @@ let attendanceRequestNumber = 0;
 async function loadCalendarAttendance() {
     if (props.section !== 'calendar') return;
     const first = new Date(calendarYear.value, calendarMonth.value - 1, 1);
-    const last = new Date(calendarYear.value, calendarMonth.value + 2, 0);
+    const last = new Date(calendarYear.value, calendarMonth.value + 2, 6);
     const from = formatCalendarDate(first.getFullYear(), first.getMonth(), first.getDate());
     const to = formatCalendarDate(last.getFullYear(), last.getMonth(), last.getDate());
     const number = ++attendanceRequestNumber;
@@ -2741,16 +2741,20 @@ function buildCalendarGrid(year, month) {
     for (let index = 0; index < offset; index += 1) {
         cells.push({ key: `empty-${index}`, empty: true });
     }
-    for (let day = 1; day <= days; day += 1) {
-        const date = formatCalendarDate(year, month, day);
-        const weekday = (new Date(year, month, day).getDay() + 6) % 7;
+    const trailingDays = (7 - ((offset + days) % 7)) % 7;
+    for (let day = 1; day <= days + trailingDays; day += 1) {
+        const cellDate = new Date(year, month, day);
+        const date = formatCalendarDate(cellDate.getFullYear(), cellDate.getMonth(), cellDate.getDate());
+        const weekday = (cellDate.getDay() + 6) % 7;
         cells.push({
             key: date,
-            day,
+            day: cellDate.getDate(),
+            outsideMonth: day > days,
+            monthLabel: monthNames[cellDate.getMonth()].slice(0, 3),
             date,
             weekday,
             weekend: weekday >= 5,
-            today: isCalendarToday(year, month, day),
+            today: isCalendarToday(cellDate.getFullYear(), cellDate.getMonth(), cellDate.getDate()),
             tasks: tasksForDay(date),
         });
     }
@@ -3913,15 +3917,14 @@ function isMultiDayTask(task) {
 }
 
 function calendarMonthEndDate(sectionMonth) {
-    const lastDay = new Date(sectionMonth.year, sectionMonth.month + 1, 0).getDate();
-    return formatCalendarDate(sectionMonth.year, sectionMonth.month, lastDay);
+    return sectionMonth.cells[sectionMonth.cells.length - 1].date;
 }
 
 function isCalendarTaskBarStart(cell, task) {
     if (!cell?.date || !isMultiDayTask(task)) return true;
 
     const { start } = taskDateRange(task);
-    return cell.date === start || cell.weekday === 0 || cell.day === 1;
+    return cell.date === start || cell.weekday === 0 || (cell.day === 1 && !cell.outsideMonth);
 }
 
 function calendarTaskRenderClass(cell, task) {
@@ -4575,6 +4578,7 @@ function calendarDayStyle(sectionMonth, cell) {
                                     <div class="mb-2 flex items-center justify-between">
                                         <span class="flex min-w-0 items-center gap-1.5" :title="calendarHolidays[cell.date] || undefined">
                                             <span :class="['text-sm font-semibold', cell.today ? 'inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-indigo-600 px-1 text-white' : 'text-gray-500']">{{ cell.day }}</span>
+                                            <span v-if="cell.outsideMonth" class="text-[10px] font-medium uppercase text-gray-400">{{ cell.monthLabel }}</span>
                                             <span v-if="calendarHolidays[cell.date]" class="truncate text-[10px] font-medium text-gray-500">{{ calendarHolidays[cell.date] }}</span>
                                         </span>
                                         <div class="flex shrink-0 items-center gap-1">
