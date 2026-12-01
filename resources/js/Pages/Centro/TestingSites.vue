@@ -3,12 +3,17 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import ClearableSearchInput from '@/Components/ClearableSearchInput.vue';
 import Modal from '@/Components/Modal.vue';
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
-import { ArrowLeft, Camera, ExternalLink, LoaderCircle, RefreshCw, ShieldAlert, Trash2, X } from '@lucide/vue';
+import { ArrowLeft, Camera, CheckCircle2, ChevronRight, Clock3, ExternalLink, History, LoaderCircle, RefreshCw, ShieldAlert, Trash2, X } from '@lucide/vue';
 import { computed, ref, onMounted, onUnmounted, watch } from 'vue';
 import axios from 'axios';
 
 const props = defineProps({ sites: Array, error: String, deletionReady: Boolean, operations: Array });
 const operations = ref(props.operations || []);
+const dismissedOperation = ref(null);
+const pollingError = ref(false);
+const activeOperations = computed(() => operations.value.filter(item => ['pending', 'running'].includes(item.status)));
+const visibleOperations = computed(() => activeOperations.value.length ? activeOperations.value : operations.value.slice(0, 1).filter(item => item.id !== dismissedOperation.value));
+const stateTitles = { pending: 'Richiesta in coda', running: 'Verifica e pulizia in corso', complete: 'Pulizia completata', failed: 'Operazione non eseguita', partial: 'Intervento manuale necessario' };
 watch(() => props.operations, value => { operations.value = value || []; });
 const target = ref(null);
 const form = useForm({ confirmation_token: '', confirmation: '' });
@@ -29,8 +34,8 @@ onMounted(() => {
     poller = window.setInterval(async () => {
         if (polling || document.hidden) return;
         polling = true;
-        try { operations.value = (await axios.get(route('tools.testing-sites.status'))).data.operations; }
-        catch { /* Leave the last known outcome visible until the next successful check. */ }
+        try { operations.value = (await axios.get(route('tools.testing-sites.status'))).data.operations; pollingError.value = false; }
+        catch { pollingError.value = true; }
         finally { polling = false; }
     }, 5000);
 });
@@ -97,6 +102,29 @@ function refresh() {
                 <button type="button" class="icon-btn ml-auto" title="Aggiorna elenco" aria-label="Aggiorna elenco" :disabled="loading || exporting" @click="refresh"><RefreshCw class="h-5 w-5" :class="{ 'animate-spin': loading }" /></button>
                 <button type="button" data-export-ignore class="icon-btn" title="Esporta tutte le righe in PNG" aria-label="Esporta tutte le righe in PNG" :disabled="exporting || loading" :aria-busy="exporting" @click="exportImage"><LoaderCircle v-if="exporting" class="h-5 w-5 animate-spin" /><Camera v-else class="h-5 w-5" /></button>
             </div>
+            <section v-if="visibleOperations.length" aria-label="Avanzamento richieste" aria-live="polite" class="space-y-4 border-y border-gray-200 py-4">
+                <div v-for="item in visibleOperations" :key="item.id" class="min-w-0 space-y-3">
+                    <div class="flex items-start gap-3">
+                        <LoaderCircle v-if="item.status === 'running'" class="mt-0.5 h-5 w-5 shrink-0 text-[hsl(var(--primary-app))] motion-safe:animate-spin" />
+                        <Clock3 v-else-if="item.status === 'pending'" class="mt-0.5 h-5 w-5 shrink-0 text-gray-500" />
+                        <CheckCircle2 v-else-if="item.status === 'complete'" class="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+                        <ShieldAlert v-else class="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+                        <div class="min-w-0 flex-1">
+                            <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1"><h3 class="break-all text-sm font-semibold text-gray-900">{{ item.folder }}</h3><span class="text-xs font-medium text-gray-600">{{ stateTitles[item.status] || item.status }}</span></div>
+                            <p class="mt-1 break-all text-xs text-gray-500">{{ item.database_name }}</p>
+                        </div>
+                        <button v-if="!['pending', 'running'].includes(item.status)" type="button" class="icon-btn shrink-0" aria-label="Nascondi esito" title="Nascondi esito" @click="dismissedOperation = item.id"><X class="h-4 w-4" /></button>
+                    </div>
+                    <ol class="grid grid-cols-3 gap-2 text-xs text-gray-500" aria-label="Fasi della richiesta">
+                        <li class="border-t-2 border-[hsl(var(--primary-app))] pt-2">Richiesta inviata</li>
+                        <li class="border-t-2 pt-2" :class="item.status === 'pending' ? 'border-gray-200' : 'border-[hsl(var(--primary-app))]'">Verifica e pulizia</li>
+                        <li class="border-t-2 pt-2" :class="item.status === 'complete' ? 'border-emerald-600' : ['failed', 'partial'].includes(item.status) ? 'border-amber-600' : 'border-gray-200'">{{ ['failed', 'partial'].includes(item.status) ? 'Interrotta' : 'Completata' }}</li>
+                    </ol>
+                    <p v-if="item.status === 'pending'" class="text-xs text-gray-500">Avvio automatico appena il servizio è disponibile.</p>
+                    <p v-else-if="item.message && item.status !== 'running'" class="break-words text-sm text-gray-600">{{ item.message }}</p>
+                </div>
+                <p v-if="pollingError" role="alert" class="text-xs text-amber-700">Aggiornamento dello stato temporaneamente non disponibile. Nuovo tentativo automatico in corso.</p>
+            </section>
             <p v-if="exportError" data-export-ignore role="alert" class="text-sm text-red-600">{{ exportError }}</p>
             <p v-if="!deletionReady" class="flex items-start gap-2 text-sm text-amber-700"><ShieldAlert class="h-5 w-5 shrink-0" />Eliminazione non abilitata: installazione del servizio server necessaria.</p>
             <p v-if="error" role="alert" class="text-sm text-red-600">{{ error }}</p>
@@ -112,14 +140,14 @@ function refresh() {
                 </div>
             </div>
             <p v-if="!rows.length && !error" class="text-sm text-gray-500">Nessuna cartella trovata.</p>
-            <section v-if="operations.length" class="pt-4">
-                <h3 class="text-base font-semibold text-gray-900">Storico eliminazioni</h3>
+            <details v-if="operations.length" class="group/history border-t border-gray-200 pt-4">
+                <summary class="flex cursor-pointer list-none items-center gap-2 text-sm font-medium text-gray-600 [&::-webkit-details-marker]:hidden"><History class="h-4 w-4" /><span>Storico eliminazioni</span><span class="text-xs text-gray-500">{{ operations.length }}</span><ChevronRight class="ml-auto h-4 w-4 transition-transform group-open/history:rotate-90" /></summary>
                 <div v-for="item in operations" :key="item.id" class="border-b border-gray-200 py-3 text-sm">
                     <div class="flex flex-wrap justify-between gap-2"><span class="font-semibold text-gray-900">{{ item.folder }} · {{ item.database_name }}</span><span class="text-gray-600">{{ labels[item.status] }}</span></div>
                     <p class="mt-1 text-gray-500">{{ item.message || 'In attesa del servizio server.' }}</p>
                     <p class="mt-1 text-xs text-gray-500">{{ item.requested_by_name }} · {{ item.created_at }}<span v-if="item.backup_reference"> · Riferimento backup: {{ item.backup_reference }}</span></p>
                 </div>
-            </section>
+            </details>
         </div>
         <Modal :show="Boolean(target)" max-width="lg" :closeable="!form.processing" @close="target = null">
             <form v-if="target" class="space-y-5 p-6" @submit.prevent="remove">
