@@ -102,7 +102,7 @@ function refresh() {
                 <button type="button" class="icon-btn ml-auto" title="Aggiorna elenco" aria-label="Aggiorna elenco" :disabled="loading || exporting" @click="refresh"><RefreshCw class="h-5 w-5" :class="{ 'animate-spin': loading }" /></button>
                 <button type="button" data-export-ignore class="icon-btn" title="Esporta tutte le righe in PNG" aria-label="Esporta tutte le righe in PNG" :disabled="exporting || loading" :aria-busy="exporting" @click="exportImage"><LoaderCircle v-if="exporting" class="h-5 w-5 animate-spin" /><Camera v-else class="h-5 w-5" /></button>
             </div>
-            <section v-if="visibleOperations.length" aria-label="Avanzamento richieste" aria-live="polite" class="space-y-4 border-y border-gray-200 py-4">
+            <section v-if="visibleOperations.length" aria-label="Avanzamento richieste" aria-live="polite" class="surface space-y-4 p-4 sm:p-5">
                 <div v-for="item in visibleOperations" :key="item.id" class="min-w-0 space-y-3">
                     <div class="flex items-start gap-3">
                         <LoaderCircle v-if="item.status === 'running'" class="mt-0.5 h-5 w-5 shrink-0 text-[hsl(var(--primary-app))] motion-safe:animate-spin" />
@@ -140,8 +140,8 @@ function refresh() {
                 </div>
             </div>
             <p v-if="!rows.length && !error" class="text-sm text-gray-500">Nessuna cartella trovata.</p>
-            <details v-if="operations.length" class="group/history border-t border-gray-200 pt-4">
-                <summary class="flex cursor-pointer list-none items-center gap-2 text-sm font-medium text-gray-600 [&::-webkit-details-marker]:hidden"><History class="h-4 w-4" /><span>Storico eliminazioni</span><span class="text-xs text-gray-500">{{ operations.length }}</span><ChevronRight class="ml-auto h-4 w-4 transition-transform group-open/history:rotate-90" /></summary>
+            <details v-if="operations.length" class="group/history pt-1">
+                <summary class="flex w-fit cursor-pointer list-none items-center gap-2 py-2 text-xs font-medium text-gray-500 transition hover:text-gray-900 [&::-webkit-details-marker]:hidden"><History class="h-3.5 w-3.5" /><span>Storico eliminazioni</span><span>{{ operations.length }}</span><ChevronRight class="h-3.5 w-3.5 transition-transform group-open/history:rotate-90" /></summary>
                 <div v-for="item in operations" :key="item.id" class="border-b border-gray-200 py-3 text-sm">
                     <div class="flex flex-wrap justify-between gap-2"><span class="font-semibold text-gray-900">{{ item.folder }} · {{ item.database_name }}</span><span class="text-gray-600">{{ labels[item.status] }}</span></div>
                     <p class="mt-1 text-gray-500">{{ item.message || 'In attesa del servizio server.' }}</p>

@@ -27,7 +27,7 @@ Verifica impronta e database, host MySQL locale, appartenenza Plesk a lu3g.com/t
 
 Limite del controllo: software non WordPress o riferimenti al database memorizzati fuori dai wp-config non possono essere identificati automaticamente. Prima di confermare assicurarsi che il database sia dedicato al sito di test.
 
-La vista `wp-config.php` dell'installer Duplicator/Duplicator Pro viene esclusa solo nel percorso noto del plugin, con i marcatori del template e senza riferimenti alle costanti database o al prefisso. Non si escludono genericamente le cartelle dei plugin. Per altre configurazioni non interpretabili l'errore indica il percorso, senza esporre credenziali.
+La vista `wp-config.php` dell'installer Duplicator/Duplicator Pro viene esclusa solo nel percorso noto `dup-installer/templates/default/pages-parts/step3/options-tabs/wp-config.php`, sia nel plugin sia in un installer estratto, con i marcatori del template e senza riferimenti alle costanti database o al prefisso. Non si escludono genericamente le cartelle dei plugin o degli installer. Per altre configurazioni non interpretabili l'errore indica il percorso, senza esporre credenziali.
 
 La cartella originale viene spostata, non copiata, in `/var/www/vhosts/.centro-testing-quarantine/<id>/site`, fuori dal percorso pubblico e accessibile solo a root. Questo impedisce nuove richieste web durante lo svuotamento. Non si creano archivi, dump SQL o copie di sicurezza. Se le verifiche falliscono prima dello svuotamento, viene ripristinata la cartella originale.
 

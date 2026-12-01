@@ -141,6 +141,21 @@ class HelperTests(unittest.TestCase):
                 helper.check_references(Path('/another/wp-config.php'), 'test_db')
             self.assertNotIn('private details', str(error.exception))
 
+    def test_standalone_duplicator_view_and_real_config_remain_distinct(self):
+        view = helper.BASE / 'oneteamiberia.es/httpdocs/dup-installer/templates/default/pages-parts/step3/options-tabs/wp-config.php'
+        view.parent.mkdir(parents=True)
+        view.write_text("<?php defined('DUPXABSPATH') || exit; ?> SETTINGS: For wp-config.php file")
+        self.assertTrue(helper.is_duplicator_view(view))
+        with patch.object(helper, 'VHOSTS', helper.BASE), patch.object(helper, 'config') as parse:
+            helper.check_references(self.site / 'wp-config.php', 'test_db')
+            parse.assert_not_called()
+        view.write_text("<?php define('DB_NAME', 'test_db'); // DUPXABSPATH SETTINGS: For wp-config.php file")
+        self.assertFalse(helper.is_duplicator_view(view))
+        with patch.object(helper, 'VHOSTS', helper.BASE), patch.object(helper, 'config', return_value={'DB_NAME': 'test_db'}):
+            with self.assertRaises(helper.Blocked):
+                helper.check_references(self.site / 'wp-config.php', 'test_db')
+        self.assertFalse(helper.is_duplicator_view(self.site / 'wp-config.php'))
+
 
 if __name__ == '__main__':
     unittest.main()

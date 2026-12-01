@@ -116,8 +116,9 @@ def validate_target(folder, database, fingerprint):
 
 
 def is_duplicator_view(path):
-    suffix = 'installer/dup-installer/templates/default/pages-parts/step3/options-tabs/wp-config.php'
-    if not any(str(path).endswith('/wp-content/plugins/' + plugin + '/' + suffix) for plugin in ('duplicator', 'duplicator-pro')):
+    # Both bundled plugin installers and extracted standalone installers use this view.
+    suffix = '/dup-installer/templates/default/pages-parts/step3/options-tabs/wp-config.php'
+    if not str(path).endswith(suffix):
         return False
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 1048576:
         return False
