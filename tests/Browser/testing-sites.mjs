@@ -51,6 +51,16 @@ try {
         await download.saveAs(`/tmp/centro-testing-export-${width}.png`);
         assert.ok(png.length > 20000, 'Rendered image contains content');
         // Deliberately never submit a deletion, even in this isolated fixture.
+        await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/tests/Browser/fixtures/testing-sites.html?tools`);
+        await page.addStyleTag({ content: css });
+        const cards = page.locator('a.surface');
+        assert.match(await cards.nth(0).innerText(), /Repository Web/);
+        assert.match(await cards.nth(1).innerText(), /Gestione siti di test/);
+        assert.match(await cards.nth(1).innerText(), /libera i database per il riutilizzo/);
+        assert.equal(await cards.nth(1).evaluate(el => el.scrollWidth <= el.clientWidth), true);
+        await page.screenshot({ path: `/tmp/centro-tools-featured-${width}.png`, fullPage: true });
+        await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/tests/Browser/fixtures/testing-sites.html?tools&restricted`);
+        assert.equal(await page.locator('a.testing-sites-card').count(), 0);
     }
     assert.deepEqual(errors, []);
     console.log('PASS: desktop/mobile confirmation fits; deletion requires exact name and backup consent. No deletion submitted.');
