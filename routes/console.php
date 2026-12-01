@@ -19,6 +19,11 @@ Schedule::command('centro:google-calendar-sync')->everyMinute()->withoutOverlapp
 Schedule::command('centro:teamleader-sync')->everyMinute()->withoutOverlapping(30)->runInBackground();
 Schedule::command('centro:gmail-requests-sync')->everyMinute()->withoutOverlapping(30)->runInBackground();
 
+Artisan::command('centro:delete-testing-sites', function (\App\Services\TestingSiteDeletions $service) {
+    $service->process();
+})->purpose('Process only manually confirmed testing-site deletions');
+Schedule::command('centro:delete-testing-sites')->everyMinute()->withoutOverlapping(65)->runInBackground();
+
 Artisan::command('centro:integration-webhooks', function (\App\Services\IntegrationWebhooks $service) {
     $service->capture();
     $service->deliver();

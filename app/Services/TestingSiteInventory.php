@@ -66,6 +66,8 @@ class TestingSiteInventory
                 try {
                     if (! is_readable($path.'/wp-config.php') || filesize($path.'/wp-config.php') > 1048576) throw new RuntimeException();
                     $config = $this->parse(file_get_contents($path.'/wp-config.php'));
+                    $stat = stat($path);
+                    $row['fingerprint'] = hash('sha256', file_get_contents($path.'/wp-config.php')."\0".$stat['dev'].':'.$stat['ino']);
                     $row['database'] = $config['DB_NAME'];
                     if (! in_array($config['DB_HOST'], ['localhost', '127.0.0.1', 'localhost:3306', '127.0.0.1:3306'], true)) throw new RuntimeException();
                     $pdo = new PDO('mysql:host=127.0.0.1;port=3306;dbname='.$config['DB_NAME'].';charset=utf8mb4', $config['DB_USER'], $config['DB_PASSWORD'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 2]);
