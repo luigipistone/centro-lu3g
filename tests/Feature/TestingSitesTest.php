@@ -61,6 +61,30 @@ PHP;
         return [$user, $id, $token, ['confirmation_token' => Crypt::encryptString(json_encode($token)), 'confirmation' => 'example']];
     }
 
+    public function test_reference_check_only_needs_literal_database_name(): void
+    {
+        $parser = new TestingSiteInventory;
+        $source = "<?php throw new RuntimeException('never execute'); define('DB_NAME', 'other.site'); define('DB_PASSWORD', getenv('SECRET')); \$table_prefix = 'prefix-with-dash_';";
+        $this->assertSame(['DB_NAME' => 'other.site'], $parser->parseDatabaseReference($source));
+        $this->assertSame(['DB_NAME' => 'shared_db'], $parser->parseDatabaseReference("<?php \\define('DB_NAME', 'shared_db');"));
+        $unusualPrefix = "<?php define('DB_NAME', 'shared_db'); define('DB_USER', 'user'); define('DB_PASSWORD', 'secret'); define('DB_HOST', 'localhost'); \$table_prefix = 'prefix-with-dash_';";
+        $this->assertSame(['DB_NAME' => 'shared_db'], $parser->parseDatabaseReference($unusualPrefix));
+        $this->expectException(\RuntimeException::class);
+        $parser->parse($unusualPrefix);
+    }
+
+    public function test_reference_check_rejects_dynamic_missing_or_duplicate_database_names(): void
+    {
+        foreach (["define('DB_NAME', getenv('NAME'));", "define('DB_NAME', 'a'.'b');", "define('DB_NAME', 'a'); define('DB_NAME', getenv('NAME'));", "define('DB_NAME', 'a'); define('DB_NAME', 'b');", "define('DB_USER', 'user');"] as $body) {
+            try {
+                (new TestingSiteInventory)->parseDatabaseReference('<?php '.$body);
+                $this->fail('An uncertain database reference must block deletion.');
+            } catch (\RuntimeException $error) {
+                $this->assertNotEmpty($error->getMessage());
+            }
+        }
+    }
+
     public function test_confirmation_enqueues_once_without_executing_a_deletion_in_http(): void
     {
         [$user, $id, $token, $payload] = $this->deletionFixture();

@@ -109,9 +109,10 @@ class HelperTests(unittest.TestCase):
         self.assertNotEqual(helper.identity(self.site), self.fingerprint)
 
     def test_shared_database_is_blocked(self):
-        with patch.object(helper, 'VHOSTS', helper.BASE), patch.object(helper, 'config', return_value={'DB_NAME': 'test_db'}):
+        with patch.object(helper, 'VHOSTS', helper.BASE), patch.object(helper, 'config', return_value={'DB_NAME': 'test_db'}) as parse:
             with self.assertRaises(helper.Blocked):
                 helper.check_references(Path('/another/wp-config.php'), 'test_db')
+            parse.assert_called_once_with(self.site / 'wp-config.php', reference_only=True)
 
     def test_unparseable_other_installation_blocks_delete(self):
         with patch.object(helper, 'VHOSTS', helper.BASE), patch.object(helper, 'config', side_effect=helper.Blocked('dynamic config')):

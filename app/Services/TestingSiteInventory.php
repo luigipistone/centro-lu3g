@@ -10,6 +10,26 @@ class TestingSiteInventory
 {
     public const ROOT = '/var/www/vhosts/lu3g.com/testing.lu3g.com';
 
+    // Reference checks compare names only; they never connect to or alter another site's DB.
+    public function parseDatabaseReference(string $source): array
+    {
+        $tokens = array_values(array_filter(token_get_all($source), fn ($t) => ! is_array($t) || ! in_array($t[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT])));
+        $name = null;
+        foreach ($tokens as $i => $token) {
+            if (! is_array($token) || ! in_array($token[0], [T_STRING, T_NAME_FULLY_QUALIFIED])
+                || strtolower(ltrim($token[1], '\\')) !== 'define'
+                || ($tokens[$i + 1] ?? null) !== '(' || $this->literal($tokens[$i + 2] ?? null) !== 'DB_NAME') continue;
+            $value = $this->literal($tokens[$i + 4] ?? null);
+            if ($name !== null || ($tokens[$i + 3] ?? null) !== ',' || ($tokens[$i + 5] ?? null) !== ')' || $value === null || $value === '') {
+                throw new RuntimeException('Nome database dinamico o ambiguo.');
+            }
+            $name = $value;
+        }
+        if ($name === null) throw new RuntimeException('Nome database non disponibile.');
+
+        return ['DB_NAME' => $name];
+    }
+
     // Read literal tokens only: never include or evaluate a site's configuration.
     public function parse(string $source): array
     {

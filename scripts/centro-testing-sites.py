@@ -69,10 +69,11 @@ def empty_database(database):
         raise Blocked('Database non confermato vuoto e conservato: verifica manuale necessaria.')
 
 
-def config(path):
+def config(path, reference_only=False):
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 1048576:
         raise Blocked('Configurazione non regolare: controllo manuale necessario.')
-    code = ('require ' + json.dumps(PARSER) + '; try { echo json_encode((new \\App\\Services\\TestingSiteInventory)->parse(stream_get_contents(STDIN)), JSON_THROW_ON_ERROR); } catch (Throwable $e) { exit(2); }')
+    method = 'parseDatabaseReference' if reference_only else 'parse'
+    code = ('require ' + json.dumps(PARSER) + '; try { echo json_encode((new \\App\\Services\\TestingSiteInventory)->' + method + '(stream_get_contents(STDIN)), JSON_THROW_ON_ERROR); } catch (Throwable $e) { exit(2); }')
     try:
         result = command([PHP, '-r', code], input=path.read_bytes(), stdout=subprocess.PIPE)
         return json.loads(result.stdout)
@@ -147,7 +148,7 @@ def check_references(target_config, database):
         if is_duplicator_view(candidate):
             continue
         try:
-            other = config(candidate)
+            other = config(candidate, reference_only=True)
         except Blocked:
             relative = candidate.relative_to(VHOSTS)
             raise Blocked(f'Configurazione non interpretabile: {relative}. Nessuna operazione eseguita sul database; verifica manuale necessaria.') from None
