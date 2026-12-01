@@ -76,8 +76,26 @@ export function drawSeasonAtmosphere(c, theme, milliseconds, w, h) {
             const depth = (i % 5) / 4;
             const x = ((i * 131.7 + Math.sin(t * (.17 + depth * .12) + i) * (18 + depth * 30) + t * 5) % w + w) % w;
             const y = (i * 73 + t * (10 + depth * 18)) % (h + 20) - 10;
-            c.globalAlpha = .2 + depth * .45; c.fillStyle = '#fff8eb';
-            c.beginPath(); c.arc(x, y, .8 + depth * 1.8, 0, Math.PI * 2); c.fill();
+            c.save();
+            c.translate(x, y);
+            c.rotate(i * 2.4 + t * (i % 2 ? .16 : -.12));
+            c.globalAlpha = .25 + depth * .45;
+            c.strokeStyle = '#fff8eb';
+            c.lineWidth = .7 + depth * .5;
+            c.lineCap = 'round';
+            const radius = 2.5 + depth * 4;
+            c.beginPath();
+            for (let arm = 0; arm < 6; arm++) {
+                const angle = arm * Math.PI / 3;
+                const dx = Math.cos(angle), dy = Math.sin(angle);
+                c.moveTo(0, 0); c.lineTo(dx * radius, dy * radius);
+                for (const side of [-1, 1]) {
+                    c.moveTo(dx * radius * .55, dy * radius * .55);
+                    c.lineTo(dx * radius * .78 - dy * side * radius * .22, dy * radius * .78 + dx * side * radius * .22);
+                }
+            }
+            c.stroke();
+            c.restore();
         }
     } else if (theme === 'pasqua') {
         drawEasterBreeze(c, milliseconds, w, h);

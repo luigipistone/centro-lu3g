@@ -96,6 +96,20 @@ html[data-event-theme="natale"] :is(input,textarea)::placeholder { color: #d4a7b
 html[data-event-theme="natale"] :is(.btn-primary,.settings-tab-active) { background: #b61636 !important; color: #fff !important; border-color: #b61636 !important; box-shadow: 0 4px 12px #6b0d2426; }
 html[data-event-theme="natale"] :is(.btn-primary,.settings-tab-active) :is(span,svg) { color: inherit !important; }
 html[data-event-theme="natale"] .btn-primary:hover { background: #92102c !important; }
+html[data-event-theme="natale"][data-event-theme] .settings-tab { color: #f5dce3 !important; }
+html[data-event-theme="natale"][data-event-theme] .settings-tab:not(.settings-tab-active):is(:hover,:focus-visible) {
+    background: #7b2c44 !important;
+    color: #fff5f7 !important;
+    border-color: #b7778b !important;
+    box-shadow: none !important;
+}
+html[data-event-theme="natale"][data-event-theme] .settings-tab-active:is(:hover,:focus-visible) {
+    background: #92102c !important;
+    color: #fff !important;
+    border-color: #ed93a7 !important;
+    box-shadow: none !important;
+}
+html[data-event-theme="natale"][data-event-theme] .settings-tab :is(span,svg) { color: inherit !important; }
 html[data-event-theme="natale"] :is(.btn-outline,.btn-ghost,.icon-btn):not(.widget-card *, .desktop-sidebar *) { background: #642337 !important; color: #fff5f7 !important; border-color: #985367 !important; box-shadow: none; }
 html[data-event-theme="natale"] :is(.btn-outline,.btn-ghost,.icon-btn):hover:not(.widget-card *, .desktop-sidebar *) { background: #7b2c44 !important; }
 html[data-event-theme="natale"] #app .desktop-shell > header .icon-btn { background: #8c263c !important; color: #fff5f7 !important; border-color: #bc6579 !important; }
