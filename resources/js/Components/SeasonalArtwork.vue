@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { usePage } from '@inertiajs/vue3';
 import { drawSeasonObject, drawSeasonCorner, drawSeasonEffect, isSeasonalTheme } from '@/utils/seasonalArt';
 import { drawSeasonAtmosphere } from '@/utils/seasonalAtmosphere';
-import { christmasEffectDuration, createChristmasStars } from '@/utils/christmasMotion';
+import { christmasEffectDuration, createChristmasStars, drawChristmasBulb } from '@/utils/christmasMotion';
 import { easterEffectDuration, createEasterPetals } from '@/utils/easterMotion';
 import { summerEffectDuration, createSummerRipples } from '@/utils/summerMotion';
 
@@ -23,6 +23,32 @@ function startEffect() { if (!active.value || paused.value || media?.matches || 
 function draw() {
     const el = canvas.value, c = el?.getContext('2d');
     if (!c) return;
+    // Widget artwork uses CSS pixels and uniform scaling, never a stretched bitmap.
+    if (theme.value === 'natale' && ['object', 'corner'].includes(props.mode)) {
+        const { width: w, height: h } = el.getBoundingClientRect();
+        const ratio = Math.min(window.devicePixelRatio || 1, 2);
+        if (el.width !== Math.round(w * ratio) || el.height !== Math.round(h * ratio)) {
+            el.width = Math.round(w * ratio); el.height = Math.round(h * ratio);
+        }
+        c.setTransform(ratio, 0, 0, ratio, 0, 0); c.clearRect(0, 0, w, h);
+        if (props.mode === 'object') {
+            const scale = Math.min(w / 240, h / 200);
+            c.save(); c.translate((w - 240 * scale) / 2, (h - 200 * scale) / 2);
+            c.scale(scale, scale); drawSeasonObject(c, theme.value, time); c.restore();
+        } else {
+            const y = x => 5 + Math.sin(x / w * Math.PI) * 5;
+            c.strokeStyle = '#cba75a'; c.lineWidth = .8; c.beginPath();
+            for (let x = 0; x <= w; x += 2) c.lineTo(x, y(x));
+            c.stroke();
+            const count = Math.max(2, Math.floor(w / 34));
+            for (let i = 0; i < count; i++) {
+                const x = (i + .5) * w / count;
+                drawChristmasBulb(c, x, y(x), i, time, .7);
+            }
+        }
+        return;
+    }
+    if (!['effect', 'atmosphere'].includes(props.mode) && (el.width !== 480 || el.height !== 400)) { el.width = 480; el.height = 400; }
     if (props.mode === 'effect' || props.mode === 'atmosphere') {
         const ratio = Math.min(window.devicePixelRatio || 1, 2), w = window.innerWidth, h = window.innerHeight;
         if (el.width !== Math.round(w * ratio) || el.height !== Math.round(h * ratio)) { el.width = Math.round(w * ratio); el.height = Math.round(h * ratio); }
