@@ -118,6 +118,28 @@ class HelperTests(unittest.TestCase):
             with self.assertRaises(helper.Blocked):
                 helper.check_references(Path('/another/wp-config.php'), 'test_db')
 
+    def test_only_recognized_duplicator_views_are_ignored(self):
+        for plugin in ('duplicator', 'duplicator-pro'):
+            view = helper.BASE / f'wp-content/plugins/{plugin}/installer/dup-installer/templates/default/pages-parts/step3/options-tabs/wp-config.php'
+            view.parent.mkdir(parents=True)
+            view.write_text("<?php defined('DUPXABSPATH') || exit; ?> WP-Config File Setup")
+            self.assertTrue(helper.is_duplicator_view(view))
+            with patch.object(helper, 'VHOSTS', helper.BASE), patch.object(helper, 'config', return_value={'DB_NAME': 'another_db'}) as parse:
+                helper.check_references(self.site / 'wp-config.php', 'test_db')
+                parse.assert_not_called()
+            view.write_text("<?php define('DB_NAME', 'test_db'); // DUPXABSPATH WP-Config File Setup")
+            self.assertFalse(helper.is_duplicator_view(view))
+            with patch.object(helper, 'VHOSTS', helper.BASE), patch.object(helper, 'config', return_value={'DB_NAME': 'test_db'}):
+                with self.assertRaises(helper.Blocked):
+                    helper.check_references(self.site / 'wp-config.php', 'test_db')
+            view.unlink()
+
+    def test_parse_failure_identifies_the_configuration_without_credentials(self):
+        with patch.object(helper, 'VHOSTS', helper.BASE), patch.object(helper, 'config', side_effect=helper.Blocked('private details')):
+            with self.assertRaisesRegex(helper.Blocked, 'example/wp-config.php') as error:
+                helper.check_references(Path('/another/wp-config.php'), 'test_db')
+            self.assertNotIn('private details', str(error.exception))
+
 
 if __name__ == '__main__':
     unittest.main()

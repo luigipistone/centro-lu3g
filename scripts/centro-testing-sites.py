@@ -115,6 +115,18 @@ def validate_target(folder, database, fingerprint):
     return path
 
 
+def is_duplicator_view(path):
+    suffix = 'installer/dup-installer/templates/default/pages-parts/step3/options-tabs/wp-config.php'
+    if not any(str(path).endswith('/wp-content/plugins/' + plugin + '/' + suffix) for plugin in ('duplicator', 'duplicator-pro')):
+        return False
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 1048576:
+        return False
+    source = path.read_text(errors='replace')
+    # Duplicator ships a UI view with the same filename, not a site's configuration.
+    return ('DUPXABSPATH' in source and 'WP-Config File Setup' in source
+            and not any(marker in source for marker in ('DB_NAME', 'DB_HOST', 'DB_USER', 'DB_PASSWORD', '$table_prefix')))
+
+
 def check_references(target_config, database):
     def failed(error):
         raise Blocked('Scansione degli altri siti incompleta: eliminazione bloccata.')
@@ -131,7 +143,13 @@ def check_references(target_config, database):
         candidate = Path(root) / 'wp-config.php'
         if candidate == target_config:
             continue
-        other = config(candidate)
+        if is_duplicator_view(candidate):
+            continue
+        try:
+            other = config(candidate)
+        except Blocked:
+            relative = candidate.relative_to(VHOSTS)
+            raise Blocked(f'Configurazione non interpretabile: {relative}. Nessuna operazione eseguita sul database; verifica manuale necessaria.') from None
         if other['DB_NAME'] == database:
             raise Blocked('Database referenziato da un altro wp-config: eliminazione bloccata.')
 
