@@ -50,7 +50,7 @@ class TestingSiteController extends Controller
     public function destroy(Request $request, TestingSiteAccess $access, TestingSiteInventory $inventory, TestingSiteDeletionRunner $runner)
     {
         abort_unless($access->allowed($request->user()), 403);
-        $data = $request->validate(['confirmation_token' => ['required', 'string'], 'confirmation' => ['required', 'string'], 'backup_acknowledged' => ['accepted']]);
+        $data = $request->validate(['confirmation_token' => ['required', 'string'], 'confirmation' => ['required', 'string']]);
         try {
             $token = json_decode(Crypt::decryptString($data['confirmation_token']), true, 512, JSON_THROW_ON_ERROR);
         } catch (\Throwable) {
@@ -72,7 +72,7 @@ class TestingSiteController extends Controller
         }
         $request->attributes->set('audit_subject_id', $token['id']);
         $request->attributes->set('audit_state_after', ['folder' => $token['folder'], 'database' => $token['database'], 'status' => 'pending']);
-        return back()->with('status', 'Eliminazione richiesta. Verifiche e backup partiranno entro un minuto.');
+        return back()->with('status', 'Pulizia senza backup richiesta. Le verifiche partiranno entro un minuto.');
     }
 
     public function settings(Request $request)

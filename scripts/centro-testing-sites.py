@@ -10,16 +10,15 @@ import shutil
 import stat
 import subprocess
 import sys
-import time
 
 BASE = Path('/var/www/vhosts/lu3g.com/testing.lu3g.com')
 VHOSTS = Path('/var/www/vhosts')
 QUARANTINE = Path('/var/www/vhosts/.centro-testing-quarantine')
+# Keep the historical path for operation receipts and legacy results, not new backups.
 BACKUPS = Path('/var/backups/centro-testing-sites')
 PHP = '/opt/plesk/php/8.3/bin/php'
 PLESK = '/usr/sbin/plesk'
 PARSER = '/usr/local/lib/centro-testing-sites/TestingSiteInventory.php'
-PSA_SHADOW = Path('/etc/psa/.psa.shadow')
 LOCAL_HOSTS = ('localhost', '127.0.0.1', 'localhost:3306', '127.0.0.1:3306')
 
 
@@ -155,24 +154,6 @@ def check_tree(path):
     return total
 
 
-def tree_state(path):
-    entries = []
-    for root, dirs, files in os.walk(path, followlinks=False):
-        for name in sorted(dirs + files):
-            item = Path(root) / name
-            s = item.lstat()
-            entries.append((str(item.relative_to(path)), s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns))
-    return sorted(entries)
-
-
-def digest(path):
-    h = hashlib.sha256()
-    with path.open('rb') as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b''):
-            h.update(block)
-    return h.hexdigest()
-
-
 def write_result(directory, result):
     temp = directory / 'result.tmp'
     with temp.open('w') as stream:
@@ -188,7 +169,7 @@ def delete_site(folder, database, fingerprint, request_id):
     if output.exists():
         raise Blocked('Richiesta già eseguita o interrotta: controllare lo storico, senza ripeterla.')
     output.mkdir(mode=0o700)
-    result = {'status': 'running', 'message': 'Verifiche e backup in corso.', 'backup_reference': None}
+    result = {'status': 'running', 'message': 'Verifiche e pulizia in corso, senza backup.', 'backup_reference': None}
     write_result(output, result)
     moved = False
     deletion_attempted = False
@@ -198,34 +179,18 @@ def delete_site(folder, database, fingerprint, request_id):
     try:
         site = validate_target(folder, database, fingerprint)
         check_references(site / 'wp-config.php', database)
-        size = check_tree(site)
-        database_size = int(sql(f"SELECT COALESCE(SUM(DATA_LENGTH+INDEX_LENGTH),0) FROM information_schema.TABLES WHERE TABLE_SCHEMA='{database}'"))
-        if shutil.disk_usage(BACKUPS).free < (size + database_size) * 3 + 1024 ** 3:
-            raise Blocked('Spazio insufficiente per un backup sicuro.')
+        check_tree(site)
+        if not shutil.rmtree.avoids_symlink_attacks:
+            raise Blocked('Rimozione cartella sicura non disponibile.')
         if site.stat().st_dev != QUARANTINE.stat().st_dev:
             raise Blocked('Quarantena e sito devono essere sullo stesso filesystem.')
         quarantine.mkdir(mode=0o700)
-        # Removing the public pathname prevents new web requests while backing up.
+        # Move, never copy, the site out of the public path before clearing its database.
         site.rename(held)
         moved = True
         if identity(held) != fingerprint:
             raise Blocked('La configurazione del sito è cambiata durante l’operazione.')
         check_tree(held)
-        before_backup = tree_state(held)
-        command(['/usr/bin/tar', '-czf', str(output / 'files.tar.gz'), '-C', str(quarantine), 'site'], stdout=subprocess.DEVNULL)
-        command(['/usr/bin/tar', '-tzf', str(output / 'files.tar.gz')], stdout=subprocess.DEVNULL)
-        env = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'MYSQL_PWD': PSA_SHADOW.read_text().strip()}
-        with (output / 'database.sql').open('wb') as stream:
-            command(['/usr/bin/mysqldump', '--no-defaults', '--user=admin', '--host=localhost', '--lock-tables', '--quick', '--hex-blob', '--routines', '--events', '--triggers', '--databases', database], stdout=stream, env=env)
-            stream.flush()
-            os.fsync(stream.fileno())
-        if (output / 'database.sql').stat().st_size < 100:
-            raise Blocked('Backup database vuoto.')
-        manifest = {'folder': folder, 'database': database, 'created_at': int(time.time()), 'files_sha256': digest(output / 'files.tar.gz'), 'database_sha256': digest(output / 'database.sql')}
-        (output / 'manifest.json').write_text(json.dumps(manifest))
-        result['backup_reference'] = request_id
-        if tree_state(held) != before_backup:
-            raise Blocked('File modificati durante il backup: eliminazione bloccata.')
         if identity(held) != fingerprint:
             raise Blocked('Configurazione modificata: eliminazione bloccata.')
         check_references(held / 'wp-config.php', database)
@@ -235,7 +200,7 @@ def delete_site(folder, database, fingerprint, request_id):
             raise Blocked('Rimozione cartella sicura non disponibile.')
         shutil.rmtree(held)
         quarantine.rmdir()
-        result.update(status='complete', message='Cartella eliminata e database svuotato. Database, utente e credenziali conservati. Backup conservato.')
+        result.update(status='complete', message='Cartella eliminata e database svuotato senza backup. Database, utente e credenziali conservati.')
     except Exception as error:
         restored = not moved
         if moved and not deletion_attempted and not site.exists():
@@ -246,11 +211,11 @@ def delete_site(folder, database, fingerprint, request_id):
             except OSError:
                 pass
         message = str(error) if isinstance(error, Blocked) else 'Errore server durante l’operazione.'
-        result.update(status='failed' if restored and not deletion_attempted else 'partial', message=message + (' Sito originale conservato.' if restored and not deletion_attempted else ' Non ripetere: verificare backup e quarantena con il superadmin.'))
+        result.update(status='failed' if restored and not deletion_attempted else 'partial', message=message + (' Sito originale conservato.' if restored and not deletion_attempted else ' Non ripetere: verificare quarantena e database con il superadmin. Nessun backup disponibile per questa operazione.'))
     try:
         write_result(output, result)
     except OSError:
-        result.update(status='partial', message='Impossibile registrare l’esito sul server. Verificare backup, quarantena e database prima di altre operazioni.')
+        result.update(status='partial', message='Impossibile registrare l’esito sul server. Verificare quarantena e database prima di altre operazioni. Nessun backup creato.')
     return result
 
 
@@ -259,11 +224,11 @@ def main(args):
         raise Blocked('Autorizzazione server mancante.')
     os.umask(0o077)
     if args == ['status']:
-        return {'ready': all(path.is_dir() and not path.is_symlink() and path.stat().st_uid == 0 and stat.S_IMODE(path.stat().st_mode) == 0o700 for path in (BACKUPS, QUARANTINE)) and Path(PARSER).is_file() and Path('/etc/psa/.psa.shadow').is_file(), 'version': 2}
+        return {'ready': all(path.is_dir() and not path.is_symlink() and path.stat().st_uid == 0 and stat.S_IMODE(path.stat().st_mode) == 0o700 for path in (BACKUPS, QUARANTINE)) and Path(PARSER).is_file(), 'version': 3}
     if len(args) == 2 and args[0] == 'result' and re.fullmatch(r'[a-f0-9-]{36}', args[1]):
         path = BACKUPS / args[1] / 'result.json'
         return json.loads(path.read_text()) if path.exists() else {'status': 'unknown'}
-    if len(args) != 5 or args[0] != 'clear-site':
+    if len(args) != 5 or args[0] != 'clear-site-no-backup':
         raise Blocked('Comando non consentito.')
     with open('/var/lock/centro-wordpress-provision.lock', 'a') as lock:
         try:

@@ -20,11 +20,6 @@ class HelperTests(unittest.TestCase):
             p = patch.object(helper, key, path)
             p.start()
             self.addCleanup(p.stop)
-        secret = root / 'secret'
-        secret.write_text('test-only')
-        p = patch.object(helper, 'PSA_SHADOW', secret)
-        p.start()
-        self.addCleanup(p.stop)
         self.site = helper.BASE / 'example'
         self.site.mkdir()
         (self.site / 'wp-config.php').write_text('test fixture, never executed')
@@ -35,46 +30,41 @@ class HelperTests(unittest.TestCase):
 
     def run_deletion(self, fail=None):
         def fake_command(args, **kwargs):
-            if args[0] == '/usr/bin/tar' and args[1] == '-czf':
-                self.events.append('file_backup')
-                Path(args[2]).write_bytes(b'fake archive')
-            if args[0] == '/usr/bin/mysqldump':
-                self.events.append('database_backup')
-                if fail == 'backup':
-                    raise helper.Blocked('Backup fallito')
-                kwargs['stdout'].write(b'fake SQL dump ' * 100)
+            self.assertNotIn(args[0], ['/usr/bin/tar', '/usr/bin/mysqldump'])
             self.assertNotIn('--remove', args)
         def fake_empty(database):
             self.events.append('database_delete')
             self.assertEqual(database, 'test_db')
-            self.assertTrue((helper.BACKUPS / self.request_id / 'manifest.json').exists())
+            self.assertTrue((helper.BACKUPS / self.request_id / 'result.json').exists())
             if fail == 'delete':
                 raise helper.Blocked('Svuotamento fallito')
-        with patch.object(helper, 'empty_database', side_effect=fake_empty), patch.object(helper, 'validate_target', return_value=self.site), patch.object(helper, 'check_references'), patch.object(helper, 'sql', side_effect=lambda q: '1' if 'SUM(' in q else ''), patch.object(helper, 'command', side_effect=fake_command), patch.object(helper.shutil.rmtree, 'avoids_symlink_attacks', True, create=True):
+        references = [None, helper.Blocked('Verifica fallita')] if fail == 'check' else [None, None]
+        with patch.object(helper, 'empty_database', side_effect=fake_empty), patch.object(helper, 'validate_target', return_value=self.site), patch.object(helper, 'check_references', side_effect=references), patch.object(helper, 'command', side_effect=fake_command), patch.object(helper.shutil.rmtree, 'avoids_symlink_attacks', True, create=True):
             return helper.delete_site('example', 'test_db', self.fingerprint, self.request_id)
 
-    def test_backup_precedes_delete_and_result_is_persisted(self):
+    def test_no_backup_is_created_and_result_is_persisted(self):
         result = self.run_deletion()
         self.assertEqual(result['status'], 'complete')
-        self.assertEqual(self.events, ['file_backup', 'database_backup', 'database_delete'])
+        self.assertEqual(self.events, ['database_delete'])
         self.assertFalse(self.site.exists())
-        self.assertTrue((helper.BACKUPS / self.request_id / 'database.sql').exists())
+        self.assertIsNone(result['backup_reference'])
+        self.assertEqual([p.name for p in (helper.BACKUPS / self.request_id).iterdir()], ['result.json'])
         self.assertTrue((helper.BACKUPS / self.request_id / 'result.json').exists())
 
-    def test_backup_failure_restores_folder_and_never_deletes_database(self):
-        result = self.run_deletion('backup')
+    def test_check_failure_restores_folder_and_never_clears_database(self):
+        result = self.run_deletion('check')
         self.assertEqual(result['status'], 'failed')
         self.assertTrue((self.site / 'index.php').exists())
         self.assertNotIn('database_delete', self.events)
 
-    def test_database_failure_keeps_quarantine_and_backup(self):
+    def test_database_failure_keeps_original_folder_in_quarantine_without_backup(self):
         result = self.run_deletion('delete')
         self.assertEqual(result['status'], 'partial')
         self.assertTrue((helper.QUARANTINE / self.request_id / 'site/index.php').exists())
-        self.assertTrue((helper.BACKUPS / self.request_id / 'manifest.json').exists())
+        self.assertFalse((helper.BACKUPS / self.request_id / 'database.sql').exists())
 
     def test_same_operation_cannot_be_executed_twice(self):
-        self.run_deletion('backup')
+        self.run_deletion('check')
         with self.assertRaises(helper.Blocked):
             self.run_deletion()
 

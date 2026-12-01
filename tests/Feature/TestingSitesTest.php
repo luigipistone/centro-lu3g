@@ -58,7 +58,7 @@ PHP;
         $site = ['folder' => 'example', 'database' => 'test_db', 'fingerprint' => $fingerprint, 'status' => 'verified'];
         $this->mock(TestingSiteInventory::class)->shouldReceive('scan')->andReturn([$site]);
         $token = ['id' => $id, 'user' => $user->id, 'folder' => 'example', 'database' => 'test_db', 'fingerprint' => $fingerprint, 'expires' => now()->addMinutes(15)->timestamp];
-        return [$user, $id, $token, ['confirmation_token' => Crypt::encryptString(json_encode($token)), 'confirmation' => 'example', 'backup_acknowledged' => true]];
+        return [$user, $id, $token, ['confirmation_token' => Crypt::encryptString(json_encode($token)), 'confirmation' => 'example']];
     }
 
     public function test_confirmation_enqueues_once_without_executing_a_deletion_in_http(): void
@@ -91,11 +91,10 @@ PHP;
         $this->assertDatabaseCount('testing_site_deletions', 1);
     }
 
-    public function test_wrong_confirmation_and_missing_backup_consent_do_not_queue(): void
+    public function test_wrong_confirmation_does_not_queue(): void
     {
         [$user, $id, $token, $payload] = $this->deletionFixture();
         $this->post('/tools/testing-sites/delete', [...$payload, 'confirmation' => 'wrong'])->assertSessionHasErrors('confirmation');
-        $this->post('/tools/testing-sites/delete', [...$payload, 'backup_acknowledged' => false])->assertSessionHasErrors('backup_acknowledged');
         $this->assertDatabaseCount('testing_site_deletions', 0);
     }
 

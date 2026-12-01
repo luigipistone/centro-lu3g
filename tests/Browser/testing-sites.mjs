@@ -32,8 +32,8 @@ try {
         const submit = page.getByRole('button', { name: 'Elimina sito e svuota DB', exact: true });
         assert.equal(await submit.isDisabled(), true);
         await page.getByRole('textbox', { name: 'Scrivi example-test-site per confermare' }).fill('example-test-site');
-        assert.equal(await submit.isDisabled(), true);
-        await page.getByRole('checkbox').check();
+        assert.equal(await page.getByRole('checkbox').count(), 0);
+        await page.getByText('Nessun backup verrà creato.', { exact: false }).waitFor();
         assert.equal(await submit.isEnabled(), true);
         const bounds = await dialog.boundingBox();
         assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width + 1);
@@ -63,7 +63,7 @@ try {
         assert.equal(await page.locator('a.testing-sites-card').count(), 0);
     }
     assert.deepEqual(errors, []);
-    console.log('PASS: desktop/mobile confirmation fits; deletion requires exact name and backup consent. No deletion submitted.');
+    console.log('PASS: desktop/mobile confirmation fits; exact name required and no-backup warning visible. No deletion submitted.');
 } finally {
     await browser?.close();
     await server?.close();

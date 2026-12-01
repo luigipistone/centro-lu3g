@@ -13,7 +13,7 @@ class TestingSiteDeletionRunner
         try {
             // Ask the helper directly: PHP open_basedir may forbid inspecting its path.
             $result = $this->call(['status'], 10);
-            return ($result['ready'] ?? false) === true && ($result['version'] ?? 0) === 2;
+            return ($result['ready'] ?? false) === true && ($result['version'] ?? 0) === 3;
         } catch (\Throwable) {
             return false;
         }
@@ -21,7 +21,7 @@ class TestingSiteDeletionRunner
 
     public function delete(object $request): array
     {
-        return $this->call(['clear-site', $request->folder, $request->database_name, $request->fingerprint, $request->id], 3600);
+        return $this->call(['clear-site-no-backup', $request->folder, $request->database_name, $request->fingerprint, $request->id], 3600);
     }
 
     public function result(string $id): array

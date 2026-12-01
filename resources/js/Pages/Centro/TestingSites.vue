@@ -11,8 +11,8 @@ const props = defineProps({ sites: Array, error: String, deletionReady: Boolean,
 const operations = ref(props.operations || []);
 watch(() => props.operations, value => { operations.value = value || []; });
 const target = ref(null);
-const form = useForm({ confirmation_token: '', confirmation: '', backup_acknowledged: false });
-const labels = { pending: 'In attesa', running: 'Verifiche e backup in corso', complete: 'Eliminato', failed: 'Non eliminato', partial: 'Intervento manuale necessario' };
+const form = useForm({ confirmation_token: '', confirmation: '' });
+const labels = { pending: 'In attesa', running: 'Verifiche e pulizia in corso', complete: 'Eliminato', failed: 'Non eliminato', partial: 'Intervento manuale necessario' };
 const blocked = folder => operations.value.some(item => item.active_folder === folder);
 const completed = folder => operations.value.some(item => item.folder === folder && item.status === 'complete' && props.operations?.find(previous => previous.id === item.id)?.status !== 'complete');
 function confirm(row) {
@@ -20,7 +20,7 @@ function confirm(row) {
     target.value = row;
 }
 function remove() {
-    if (!target.value || form.processing || form.confirmation !== target.value.folder || !form.backup_acknowledged) return;
+    if (!target.value || form.processing || form.confirmation !== target.value.folder) return;
     form.post(route('tools.testing-sites.delete'), { preserveScroll: true, onSuccess: () => { target.value = null; } });
 }
 let poller;
@@ -125,11 +125,11 @@ function refresh() {
             <form v-if="target" class="space-y-5 p-6" @submit.prevent="remove">
                 <div class="flex items-center justify-between gap-3"><h3 class="text-lg font-semibold text-gray-900">Elimina sito di test</h3><button type="button" class="icon-btn" :disabled="form.processing" aria-label="Chiudi" @click="target = null"><X class="h-5 w-5" /></button></div>
                 <dl class="space-y-2 break-all text-sm text-gray-700"><div><dt class="font-semibold">Cartella</dt><dd>testing.lu3g.com/{{ target.folder }}</dd></div><div><dt class="font-semibold">Database</dt><dd>{{ target.database }}</dd></div></dl>
-                <p class="text-sm text-gray-600">Il sito sarà temporaneamente non raggiungibile durante il backup. Dopo le verifiche, la cartella sarà eliminata e il database svuotato di tutte le tabelle e degli altri oggetti. Database, utente e credenziali resteranno disponibili per il riutilizzo. Il ripristino dei contenuti richiede un intervento sul server.</p>
-                <label class="flex items-start gap-2 text-sm text-gray-700"><input v-model="form.backup_acknowledged" type="checkbox" class="mt-1 rounded" />Confermo l'eliminazione della cartella e lo svuotamento del database, con backup preventivo.</label>
+                <p class="text-sm text-gray-600">Dopo le verifiche, la cartella sarà eliminata e il database svuotato di tutte le tabelle e degli altri oggetti. Database, utente e credenziali resteranno disponibili per il riutilizzo.</p>
+                <p class="text-sm font-semibold text-red-600">Nessun backup verrà creato. I file e i contenuti del database non saranno recuperabili dal Centro.</p>
                 <label class="block text-sm font-medium text-gray-700">Scrivi {{ target.folder }} per confermare<input v-model="form.confirmation" class="form-control mt-2" autocomplete="off" :disabled="form.processing" /></label>
                 <p v-for="(message, key) in form.errors" :key="key" role="alert" class="text-sm text-red-600">{{ message }}</p>
-                <div class="flex flex-wrap justify-end gap-3"><button type="button" class="btn btn-outline" :disabled="form.processing" @click="target = null">Annulla</button><button type="submit" class="btn bg-red-600 text-white" :disabled="form.processing || form.confirmation !== target.folder || !form.backup_acknowledged"><Trash2 class="h-4 w-4" />{{ form.processing ? 'Invio...' : 'Elimina sito e svuota DB' }}</button></div>
+                <div class="flex flex-wrap justify-end gap-3"><button type="button" class="btn btn-outline" :disabled="form.processing" @click="target = null">Annulla</button><button type="submit" class="btn bg-red-600 text-white" :disabled="form.processing || form.confirmation !== target.folder"><Trash2 class="h-4 w-4" />{{ form.processing ? 'Invio...' : 'Elimina sito e svuota DB' }}</button></div>
             </form>
         </Modal>
     </AuthenticatedLayout>
