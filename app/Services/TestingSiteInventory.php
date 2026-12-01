@@ -55,6 +55,7 @@ class TestingSiteInventory
         foreach (new \DirectoryIterator(self::ROOT) as $entry) {
             if ($entry->isDot() || ! $entry->isDir()) continue;
             $folder = $entry->getFilename();
+            if (in_array(strtolower($folder), ['.well-known', 'well-known'], true)) continue;
             $path = $entry->getPathname();
             $row = ['folder' => $folder, 'database' => null, 'url' => 'https://testing.lu3g.com/'.rawurlencode($folder), 'status' => 'review', 'detail' => 'Verifica manuale necessaria'];
             if ($entry->isLink() || is_link($path.'/wp-config.php')) {
