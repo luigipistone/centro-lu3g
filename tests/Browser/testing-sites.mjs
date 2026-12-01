@@ -52,16 +52,19 @@ try {
         await download.saveAs(`/tmp/centro-testing-export-${width}.png`);
         assert.ok(png.length > 20000, 'Rendered image contains content');
         // Deliberately never submit a deletion, even in this isolated fixture.
-        polledOperations = [{ id: 'progress-fixture', folder: 'birrificiowar', database_name: 'lu3g_LUG32', status: 'running' }];
+        polledOperations = [{ id: 'progress-fixture', folder: 'example-test-site', database_name: 'example_db', status: 'running' }];
         await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/tests/Browser/fixtures/testing-sites.html?progress`);
         await page.addStyleTag({ content: css });
         const progress = page.getByRole('region', { name: 'Avanzamento richieste' });
         await progress.getByText('Richiesta in coda').waitFor();
         assert.equal(await page.locator('details').evaluate(el => el.open), false);
         await progress.getByText('Verifica e pulizia in corso', { exact: true }).waitFor({ timeout: 10000 });
+        assert.equal(await page.getByRole('link', { name: 'Apri example-test-site', exact: true }).count(), 1);
         await page.screenshot({ path: `/tmp/centro-testing-progress-${width}.png`, fullPage: true });
         polledOperations = [{ ...polledOperations[0], status: 'complete', message: 'Database svuotato senza backup.' }];
         await progress.getByText('Pulizia completata').waitFor({ timeout: 10000 });
+        assert.equal(await page.getByRole('link', { name: 'Apri example-test-site', exact: true }).count(), 0);
+        await page.getByText('40 cartelle', { exact: true }).waitFor();
         await page.locator('summary').click();
         assert.equal(await page.locator('details').evaluate(el => el.open), true);
         await page.getByRole('button', { name: 'Nascondi esito' }).click();

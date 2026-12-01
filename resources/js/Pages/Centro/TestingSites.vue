@@ -80,7 +80,7 @@ async function exportImage() {
         exporting.value = false;
     }
 }
-const rows = computed(() => (props.sites || []).filter(row => `${row.folder} ${row.database || ''}`.toLowerCase().includes(search.value.trim().toLowerCase())));
+const rows = computed(() => (props.sites || []).filter(row => !completed(row.folder) && `${row.folder} ${row.database || ''}`.toLowerCase().includes(search.value.trim().toLowerCase())));
 function refresh() {
     if (loading.value) return;
     loading.value = true;
@@ -132,7 +132,7 @@ function refresh() {
                 <div v-for="row in rows" :key="row.folder" class="grid gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.4fr)_80px] sm:items-center">
                     <span class="break-all font-semibold text-gray-900">{{ row.folder }}</span>
                     <span class="break-all text-sm text-gray-500">{{ row.database || 'Nessun database rilevato' }}</span>
-                    <span class="text-sm" :class="row.status === 'verified' ? 'text-emerald-700' : row.status === 'excluded' ? 'text-gray-500' : 'text-amber-700'">{{ completed(row.folder) ? 'Eliminato: aggiorna elenco' : row.detail }}</span>
+                    <span class="text-sm" :class="row.status === 'verified' ? 'text-emerald-700' : row.status === 'excluded' ? 'text-gray-500' : 'text-amber-700'">{{ row.detail }}</span>
                     <div class="flex items-center gap-1">
                         <a :href="row.url" target="_blank" rel="noopener noreferrer" class="icon-btn" :title="`Apri ${row.folder}`" :aria-label="`Apri ${row.folder}`"><ExternalLink class="h-4 w-4" /></a>
                         <button type="button" class="icon-btn text-red-600 disabled:opacity-30" :disabled="!deletionReady || !row.confirmation_token || blocked(row.folder) || completed(row.folder)" :title="`Elimina ${row.folder}`" :aria-label="`Elimina ${row.folder}`" @click="confirm(row)"><Trash2 class="h-4 w-4" /></button>
