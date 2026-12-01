@@ -958,6 +958,7 @@ class CentroPageController extends Controller
             'backupRuns' => $section === 'settings' ? $this->backupRuns() : [],
             'rolePermissionMatrix' => $section === 'settings' ? app(RolePermissionService::class)->matrix() : null,
             'sectionAvailability' => $section === 'settings' ? app(SectionAvailabilityService::class)->settingsRows() : [],
+            'testingSitesManagersEnabled' => $section === 'settings' ? app(\App\Services\TestingSiteAccess::class)->managersEnabled() : false,
             'auditFilters' => $section === 'settings' ? $this->auditFilters($request) : null,
             'auditAreas' => $section === 'settings' && Schema::hasTable('audit_logs')
                 ? DB::table('audit_logs')->whereNotNull('area')->distinct()->orderBy('area')->pluck('area') : [],

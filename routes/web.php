@@ -87,6 +87,8 @@ Route::middleware('auth')->group(function () {
     Route::post('/clients/import/preview', [CentroPageController::class, 'previewClientCsv'])->name('clients.import.preview');
     Route::post('/clients/import', [CentroPageController::class, 'importClientCsv'])->name('clients.import.store');
     Route::get('/tools', [WebRepositoryController::class, 'tools'])->name('tools.index');
+    Route::get('/tools/testing-sites', [\App\Http\Controllers\TestingSiteController::class, 'index'])->middleware('throttle:6,1')->name('tools.testing-sites');
+    Route::put('/settings/testing-sites', [\App\Http\Controllers\TestingSiteController::class, 'settings'])->name('settings.testing-sites.update');
     Route::get('/tools/airmail', [AirmailController::class, 'index'])->name('tools.airmail');
     Route::post('/tools/airmail/transfers', [AirmailController::class, 'create'])->middleware('throttle:10,1')->name('tools.airmail.create');
     Route::get('/tools/airmail/transfers/{id}', [AirmailController::class, 'show'])->name('tools.airmail.show');

@@ -113,6 +113,7 @@ const props = defineProps({
     backupRuns: Array,
     rolePermissionMatrix: Object,
     sectionAvailability: Array,
+    testingSitesManagersEnabled: Boolean,
     auditLogs: Array,
     auditFilters: Object,
     auditAreas: Array,
@@ -6636,6 +6637,10 @@ function calendarDayStyle(sectionMonth, cell) {
 
                 <section v-else-if="settingsTab === 'sezioni'" class="app-card">
                     <h3 class="section-title"><span class="section-icon"><PanelsTopLeft class="h-4 w-4" :stroke-width="1.7" /></span>Disponibilità delle sezioni</h3>
+                    <label v-if="isSuperadmin" class="mt-5 flex items-center gap-3 border-b border-gray-100 pb-5 text-sm font-medium text-gray-900">
+                        <input type="checkbox" :checked="testingSitesManagersEnabled" class="rounded border-gray-300 text-[hsl(var(--primary-app))]" @change="router.put(route('settings.testing-sites.update'), { managers_enabled: $event.target.checked }, { preserveScroll: true })" />
+                        Consenti ai manager l'accesso a Gestione siti di test
+                    </label>
                     <p class="mt-2 text-sm text-gray-500">Quando disattivi una sezione, Dipendenti e Clienti non la vedono e non possono aprirla, neppure con un link diretto. Manager e Superadmin mantengono l'accesso per lavorarci.</p>
                     <div v-for="group in ['Menu', 'Aggiornamenti', 'Amministrazione']" :key="group" class="mt-6">
                         <h4 class="mb-2 text-xs font-semibold uppercase text-gray-500">{{ group }}</h4>

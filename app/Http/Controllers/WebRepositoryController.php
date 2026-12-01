@@ -21,6 +21,7 @@ class WebRepositoryController extends Controller
     {
         return Inertia::render('Centro/ToolsIndex', [
             'showWebRepositories' => $this->canView($request),
+            'showTestingSites' => app(\App\Services\TestingSiteAccess::class)->allowed($request->user()),
         ]);
     }
 
