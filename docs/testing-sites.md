@@ -31,13 +31,15 @@ La cartella viene spostata temporaneamente in `/var/www/vhosts/.centro-testing-q
 
 Backup: `/var/backups/centro-testing-sites/<id>/`, permessi 0700, file 0600. Include archivio, SQL, manifest con SHA-256 e risultato. I backup possono contenere dati personali e credenziali: non sono pubblicati o scaricabili dal browser. Non e prevista scadenza automatica: controllare lo spazio e gestire la conservazione manualmente. Il controllo preventivo richiede tre volte la dimensione stimata piu 1 GiB libero.
 
-Solo dopo il backup si chiede a Plesk di rimuovere il database, si verifica che lo schema non esista piu e si rimuove la cartella in quarantena. Le credenziali MySQL non vengono restituite al browser, registrate nei log o passate negli argomenti di processo.
+Solo dopo il backup si rimuovono tabelle, viste, trigger, routine ed eventi dal database, senza eliminare lo schema, gli utenti o i permessi. Si verifica che il database esista e sia vuoto, quindi si rimuove la cartella in quarantena. Le credenziali MySQL non vengono restituite al browser, registrate nei log o passate negli argomenti di processo.
+
+La versione 2 dell'helper accetta solo `clear-site`; il vecchio comando `delete` viene rifiutato. Il Centro richiede la versione 2: dopo il deploy rilanciare l'installer da root prima di usare lo strumento. Non vengono eseguite operazioni durante l'installazione.
 
 ## Esiti e recupero
 
-- `failed`: nessuna eliminazione database tentata; cartella originale conservata/ripristinata. Aggiornare l'elenco prima di una nuova conferma.
-- `complete`: database e cartella rimossi; backup conservato.
-- `partial`: nessun retry; cartella bloccata. Un amministratore server deve controllare Plesk, registro root, archivio e quarantena. Il database potrebbe essere gia stato rimosso.
+- `failed`: nessuno svuotamento database tentato; cartella originale conservata/ripristinata. Aggiornare l'elenco prima di una nuova conferma.
+- `complete`: cartella rimossa, database vuoto conservato con utenti e credenziali; backup conservato.
+- `partial`: nessun retry; cartella bloccata. Un amministratore server deve controllare Plesk, registro root, archivio e quarantena. Il database potrebbe essere parzialmente svuotato.
 - `running`: operazione in corso o esito in riconciliazione. Non ripetere manualmente il comando delete.
 
 Ripristino esclusivamente manuale da root: verificare gli hash nel manifest, verificare l'esistenza del database in Plesk, ricrearlo se necessario insieme ai permessi dell'utente WordPress, importare il dump e ripristinare la cartella con proprietario e permessi originali. Non sovrascrivere una nuova installazione con lo stesso nome. Non eliminare la quarantena senza aver accertato l'esito del database.

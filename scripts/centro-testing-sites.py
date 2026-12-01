@@ -43,6 +43,33 @@ def identity(path):
     return hashlib.sha256((path / 'wp-config.php').read_bytes() + b'\0' + f'{s.st_dev}:{s.st_ino}'.encode()).hexdigest()
 
 
+def database_objects(database):
+    query = (
+        f"SELECT JSON_ARRAY(TABLE_TYPE, HEX(TABLE_NAME)) FROM information_schema.TABLES WHERE TABLE_SCHEMA='{database}'"
+        f" UNION ALL SELECT JSON_ARRAY(ROUTINE_TYPE, HEX(ROUTINE_NAME)) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='{database}'"
+        f" UNION ALL SELECT JSON_ARRAY('EVENT', HEX(EVENT_NAME)) FROM information_schema.EVENTS WHERE EVENT_SCHEMA='{database}'"
+        f" UNION ALL SELECT JSON_ARRAY('TRIGGER', HEX(TRIGGER_NAME)) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA='{database}'"
+    )
+    return [json.loads(line) for line in sql(query).splitlines() if line]
+
+
+def empty_database(database):
+    objects = database_objects(database)
+    types = {'BASE TABLE': 'TABLE', 'VIEW': 'VIEW', 'PROCEDURE': 'PROCEDURE', 'FUNCTION': 'FUNCTION', 'EVENT': 'EVENT', 'TRIGGER': 'TRIGGER', 'SEQUENCE': 'SEQUENCE'}
+    statements = ['SET FOREIGN_KEY_CHECKS=0']
+    # Drop events and triggers before tables; keep the schema and all grants intact.
+    order = {'EVENT': 0, 'TRIGGER': 1, 'VIEW': 2}
+    for kind, encoded in sorted(objects, key=lambda item: order.get(item[0], 3)):
+        if kind not in types:
+            raise Blocked('Tipo di oggetto database non supportato: verifica manuale necessaria.')
+        name = bytes.fromhex(encoded).decode('utf-8').replace('`', '``')
+        statements.append(f'DROP {types[kind]} `{database}`.`{name}`')
+    statements.append('SET FOREIGN_KEY_CHECKS=1')
+    sql(';'.join(statements))
+    if sql(f"SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='{database}'") != database or database_objects(database):
+        raise Blocked('Database non confermato vuoto e conservato: verifica manuale necessaria.')
+
+
 def config(path):
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 1048576:
         raise Blocked('Configurazione non regolare: controllo manuale necessario.')
@@ -203,14 +230,12 @@ def delete_site(folder, database, fingerprint, request_id):
             raise Blocked('Configurazione modificata: eliminazione bloccata.')
         check_references(held / 'wp-config.php', database)
         deletion_attempted = True
-        command([PLESK, 'bin', 'database', '--remove', database, '-server', 'localhost:3306'], stdout=subprocess.DEVNULL)
-        if sql(f"SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='{database}'"):
-            raise Blocked('Database ancora presente dopo la richiesta Plesk.')
+        empty_database(database)
         if not shutil.rmtree.avoids_symlink_attacks:
             raise Blocked('Rimozione cartella sicura non disponibile.')
         shutil.rmtree(held)
         quarantine.rmdir()
-        result.update(status='complete', message='Cartella e database eliminati. Backup conservato.')
+        result.update(status='complete', message='Cartella eliminata e database svuotato. Database, utente e credenziali conservati. Backup conservato.')
     except Exception as error:
         restored = not moved
         if moved and not deletion_attempted and not site.exists():
@@ -234,11 +259,11 @@ def main(args):
         raise Blocked('Autorizzazione server mancante.')
     os.umask(0o077)
     if args == ['status']:
-        return {'ready': all(path.is_dir() and not path.is_symlink() and path.stat().st_uid == 0 and stat.S_IMODE(path.stat().st_mode) == 0o700 for path in (BACKUPS, QUARANTINE)) and Path(PARSER).is_file() and Path('/etc/psa/.psa.shadow').is_file(), 'version': 1}
+        return {'ready': all(path.is_dir() and not path.is_symlink() and path.stat().st_uid == 0 and stat.S_IMODE(path.stat().st_mode) == 0o700 for path in (BACKUPS, QUARANTINE)) and Path(PARSER).is_file() and Path('/etc/psa/.psa.shadow').is_file(), 'version': 2}
     if len(args) == 2 and args[0] == 'result' and re.fullmatch(r'[a-f0-9-]{36}', args[1]):
         path = BACKUPS / args[1] / 'result.json'
         return json.loads(path.read_text()) if path.exists() else {'status': 'unknown'}
-    if len(args) != 5 or args[0] != 'delete':
+    if len(args) != 5 or args[0] != 'clear-site':
         raise Blocked('Comando non consentito.')
     with open('/var/lock/centro-wordpress-provision.lock', 'a') as lock:
         try:

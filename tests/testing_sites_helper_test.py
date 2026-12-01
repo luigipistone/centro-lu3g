@@ -43,12 +43,14 @@ class HelperTests(unittest.TestCase):
                 if fail == 'backup':
                     raise helper.Blocked('Backup fallito')
                 kwargs['stdout'].write(b'fake SQL dump ' * 100)
-            if '--remove' in args:
-                self.events.append('database_delete')
-                self.assertTrue((helper.BACKUPS / self.request_id / 'manifest.json').exists())
-                if fail == 'delete':
-                    raise helper.Blocked('Plesk fallito')
-        with patch.object(helper, 'validate_target', return_value=self.site), patch.object(helper, 'check_references'), patch.object(helper, 'sql', side_effect=lambda q: '1' if 'SUM(' in q else ''), patch.object(helper, 'command', side_effect=fake_command), patch.object(helper.shutil.rmtree, 'avoids_symlink_attacks', True, create=True):
+            self.assertNotIn('--remove', args)
+        def fake_empty(database):
+            self.events.append('database_delete')
+            self.assertEqual(database, 'test_db')
+            self.assertTrue((helper.BACKUPS / self.request_id / 'manifest.json').exists())
+            if fail == 'delete':
+                raise helper.Blocked('Svuotamento fallito')
+        with patch.object(helper, 'empty_database', side_effect=fake_empty), patch.object(helper, 'validate_target', return_value=self.site), patch.object(helper, 'check_references'), patch.object(helper, 'sql', side_effect=lambda q: '1' if 'SUM(' in q else ''), patch.object(helper, 'command', side_effect=fake_command), patch.object(helper.shutil.rmtree, 'avoids_symlink_attacks', True, create=True):
             return helper.delete_site('example', 'test_db', self.fingerprint, self.request_id)
 
     def test_backup_precedes_delete_and_result_is_persisted(self):
@@ -75,6 +77,29 @@ class HelperTests(unittest.TestCase):
         self.run_deletion('backup')
         with self.assertRaises(helper.Blocked):
             self.run_deletion()
+
+    def test_empty_preserves_schema_and_grants_and_quotes_objects(self):
+        objects = [[kind, name.encode().hex()] for kind, name in [('BASE TABLE', 'wp_posts'), ('VIEW', 'a`view'), ('EVENT', 'event'), ('TRIGGER', 'trigger'), ('PROCEDURE', 'proc'), ('FUNCTION', 'func')]]
+        with patch.object(helper, 'database_objects', side_effect=[objects, []]), patch.object(helper, 'sql', side_effect=['', 'test_db']) as query:
+            helper.empty_database('test_db')
+        statement = query.call_args_list[0].args[0]
+        self.assertIn('DROP TABLE `test_db`.`wp_posts`', statement)
+        self.assertIn('DROP VIEW `test_db`.`a``view`', statement)
+        self.assertIn('SET FOREIGN_KEY_CHECKS=0', statement)
+        for forbidden in ('DROP DATABASE', 'DROP SCHEMA', 'DROP USER', 'REVOKE', '--remove'):
+            self.assertNotIn(forbidden, statement)
+
+    def test_remaining_objects_or_missing_schema_fail_verification(self):
+        for schema, remaining in [('test_db', [['BASE TABLE', '61']]), ('', [])]:
+            with patch.object(helper, 'database_objects', side_effect=[[], remaining]), patch.object(helper, 'sql', side_effect=['', schema]):
+                with self.assertRaises(helper.Blocked):
+                    helper.empty_database('test_db')
+
+    def test_legacy_destructive_command_is_rejected(self):
+        with patch.object(helper.os, 'geteuid', return_value=0), patch.object(helper.os, 'umask'), patch.object(helper, 'delete_site') as deletion:
+            with self.assertRaises(helper.Blocked):
+                helper.main(['delete', 'example', 'test_db', self.fingerprint, self.request_id])
+            deletion.assert_not_called()
 
     def test_path_traversal_and_protected_names_are_rejected(self):
         for folder in ('../production', '/tmp', 'uploads', '.', 'a/b', '--help'):

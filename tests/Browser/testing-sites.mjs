@@ -29,7 +29,7 @@ try {
         await page.getByRole('button', { name: 'Elimina example-test-site', exact: true }).click();
         const dialog = page.locator('dialog');
         await dialog.waitFor({ state: 'visible' });
-        const submit = page.getByRole('button', { name: 'Elimina sito e database', exact: true });
+        const submit = page.getByRole('button', { name: 'Elimina sito e svuota DB', exact: true });
         assert.equal(await submit.isDisabled(), true);
         await page.getByRole('textbox', { name: 'Scrivi example-test-site per confermare' }).fill('example-test-site');
         assert.equal(await submit.isDisabled(), true);
