@@ -122,7 +122,8 @@ class HelperTests(unittest.TestCase):
         for plugin in ('duplicator', 'duplicator-pro'):
             view = helper.BASE / f'wp-content/plugins/{plugin}/installer/dup-installer/templates/default/pages-parts/step3/options-tabs/wp-config.php'
             view.parent.mkdir(parents=True)
-            view.write_text("<?php defined('DUPXABSPATH') || exit; ?> WP-Config File Setup")
+            title = 'WP-Config File Setup' if plugin == 'duplicator' else 'SETTINGS: For wp-config.php file'
+            view.write_text("<?php defined('DUPXABSPATH') || exit; ?> " + title)
             self.assertTrue(helper.is_duplicator_view(view))
             with patch.object(helper, 'VHOSTS', helper.BASE), patch.object(helper, 'config', return_value={'DB_NAME': 'another_db'}) as parse:
                 helper.check_references(self.site / 'wp-config.php', 'test_db')

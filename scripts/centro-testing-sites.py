@@ -123,7 +123,7 @@ def is_duplicator_view(path):
         return False
     source = path.read_text(errors='replace')
     # Duplicator ships a UI view with the same filename, not a site's configuration.
-    return ('DUPXABSPATH' in source and 'WP-Config File Setup' in source
+    return ('DUPXABSPATH' in source and any(title in source for title in ('WP-Config File Setup', 'SETTINGS: For wp-config.php file'))
             and not any(marker in source for marker in ('DB_NAME', 'DB_HOST', 'DB_USER', 'DB_PASSWORD', '$table_prefix')))
 
 
