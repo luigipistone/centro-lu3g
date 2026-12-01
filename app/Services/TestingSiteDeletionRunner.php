@@ -10,8 +10,8 @@ class TestingSiteDeletionRunner
 
     public function ready(): bool
     {
-        if (! is_executable(self::RUNNER)) return false;
         try {
+            // Ask the helper directly: PHP open_basedir may forbid inspecting its path.
             $result = $this->call(['status'], 10);
             return ($result['ready'] ?? false) === true && ($result['version'] ?? 0) === 1;
         } catch (\Throwable) {
