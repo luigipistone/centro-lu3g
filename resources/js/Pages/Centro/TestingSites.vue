@@ -3,7 +3,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import ClearableSearchInput from '@/Components/ClearableSearchInput.vue';
 import Modal from '@/Components/Modal.vue';
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
-import { ArrowLeft, ExternalLink, RefreshCw, ShieldAlert, Trash2, X } from '@lucide/vue';
+import { ArrowLeft, Camera, ExternalLink, LoaderCircle, RefreshCw, ShieldAlert, Trash2, X } from '@lucide/vue';
 import { computed, ref, onMounted, onUnmounted, watch } from 'vue';
 import axios from 'axios';
 
@@ -37,6 +37,44 @@ onMounted(() => {
 onUnmounted(() => window.clearInterval(poller));
 const search = ref('');
 const loading = ref(false);
+const exportContent = ref(null);
+const exporting = ref(false);
+const exportError = ref('');
+async function exportImage() {
+    if (exporting.value || loading.value || !exportContent.value) return;
+    exporting.value = true;
+    exportError.value = '';
+    try {
+        const { toBlob } = await import('html-to-image');
+        await document.fonts.ready;
+        const node = exportContent.value;
+        let backgroundColor = document.documentElement.classList.contains('dark') ? '#111827' : '#f5f7fa';
+        for (let parent = node; parent; parent = parent.parentElement) {
+            const color = getComputedStyle(parent).backgroundColor;
+            if (color !== 'transparent' && color !== 'rgba(0, 0, 0, 0)') { backgroundColor = color; break; }
+        }
+        const blob = await toBlob(node, {
+            backgroundColor,
+            width: node.scrollWidth,
+            height: node.scrollHeight,
+            pixelRatio: 1,
+            filter: element => !element.hasAttribute?.('data-export-ignore'),
+        });
+        if (!blob) throw new Error('Empty image');
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `siti-di-test-${new Date().toISOString().slice(0, 10)}.png`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch {
+        exportError.value = 'Impossibile esportare l’immagine. Riprova.';
+    } finally {
+        exporting.value = false;
+    }
+}
 const rows = computed(() => (props.sites || []).filter(row => `${row.folder} ${row.database || ''}`.toLowerCase().includes(search.value.trim().toLowerCase())));
 function refresh() {
     if (loading.value) return;
@@ -52,12 +90,14 @@ function refresh() {
             <Link :href="route('tools.index')" class="mb-2 inline-flex items-center gap-2 text-sm text-gray-500"><ArrowLeft class="h-4 w-4" />Torna agli strumenti</Link>
             <h2 class="text-xl font-semibold text-gray-800">Gestione siti di test</h2>
         </template>
-        <div class="mx-auto max-w-[1600px] space-y-5 px-4 py-8 sm:px-6 lg:px-8">
+        <div ref="exportContent" class="mx-auto max-w-[1600px] space-y-5 px-4 py-8 sm:px-6 lg:px-8">
             <div class="flex flex-wrap items-center gap-3">
                 <div class="w-full max-w-sm"><ClearableSearchInput v-model="search" placeholder="Cerca cartella o database" /></div>
                 <span class="text-sm text-gray-500">{{ rows.length }} cartelle</span>
-                <button type="button" class="icon-btn ml-auto" title="Aggiorna elenco" aria-label="Aggiorna elenco" :disabled="loading" @click="refresh"><RefreshCw class="h-5 w-5" :class="{ 'animate-spin': loading }" /></button>
+                <button type="button" class="icon-btn ml-auto" title="Aggiorna elenco" aria-label="Aggiorna elenco" :disabled="loading || exporting" @click="refresh"><RefreshCw class="h-5 w-5" :class="{ 'animate-spin': loading }" /></button>
+                <button type="button" data-export-ignore class="icon-btn" title="Esporta tutte le righe in PNG" aria-label="Esporta tutte le righe in PNG" :disabled="exporting || loading" :aria-busy="exporting" @click="exportImage"><LoaderCircle v-if="exporting" class="h-5 w-5 animate-spin" /><Camera v-else class="h-5 w-5" /></button>
             </div>
+            <p v-if="exportError" data-export-ignore role="alert" class="text-sm text-red-600">{{ exportError }}</p>
             <p v-if="!deletionReady" class="flex items-start gap-2 text-sm text-amber-700"><ShieldAlert class="h-5 w-5 shrink-0" />Eliminazione non abilitata: installazione del servizio server necessaria.</p>
             <p v-if="error" role="alert" class="text-sm text-red-600">{{ error }}</p>
             <div class="divide-y divide-gray-200 border-y border-gray-200">

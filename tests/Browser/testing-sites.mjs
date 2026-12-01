@@ -20,7 +20,7 @@ try {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/fixture/**', route => route.fulfill({ contentType: 'application/json', body: '{"operations":[]}' }));
-    const cssDir = '/tmp/centro-testing-delete-build/assets';
+    const cssDir = process.env.TESTING_SITES_CSS_DIR || '/tmp/centro-testing-export-build/assets';
     const css = fs.readdirSync(cssDir).filter(name => name.endsWith('.css')).map(name => fs.readFileSync(`${cssDir}/${name}`, 'utf8')).join('\n');
     for (const width of [1440, 390]) {
         await page.setViewportSize({ width, height: 1000 });
@@ -41,6 +41,15 @@ try {
         await page.waitForTimeout(500);
         await page.screenshot({ path: `/tmp/centro-testing-delete-${width}.png` });
         await page.getByRole('button', { name: 'Annulla', exact: true }).click();
+        const downloadPromise = page.waitForEvent('download');
+        await page.getByRole('button', { name: 'Esporta tutte le righe in PNG' }).click();
+        const download = await downloadPromise;
+        assert.match(download.suggestedFilename(), /^siti-di-test-.*\.png$/);
+        const png = fs.readFileSync(await download.path());
+        assert.equal(png.subarray(1, 4).toString(), 'PNG');
+        assert.ok(png.readUInt32BE(20) > 1000, 'Image includes rows below the viewport');
+        await download.saveAs(`/tmp/centro-testing-export-${width}.png`);
+        assert.ok(png.length > 20000, 'Rendered image contains content');
         // Deliberately never submit a deletion, even in this isolated fixture.
     }
     assert.deepEqual(errors, []);
