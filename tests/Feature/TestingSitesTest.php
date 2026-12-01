@@ -73,6 +73,24 @@ PHP;
         $this->assertDatabaseHas('testing_site_deletions', ['id' => $id, 'status' => 'pending', 'active_folder' => 'example']);
     }
 
+    public function test_scan_and_delete_limits_are_independent_and_status_keeps_working(): void
+    {
+        [$user, $id, $token, $payload] = $this->deletionFixture();
+        $runner = $this->mock(TestingSiteDeletionRunner::class);
+        $runner->shouldReceive('ready')->andReturn(true);
+        $runner->shouldNotReceive('delete');
+        for ($i = 0; $i < 6; $i++) {
+            $this->get('/tools/testing-sites')->assertOk();
+        }
+        $this->get('/tools/testing-sites')->assertStatus(429);
+        for ($i = 0; $i < 3; $i++) {
+            $this->post('/tools/testing-sites/delete', $payload)->assertRedirect()->assertSessionHasNoErrors();
+        }
+        $this->post('/tools/testing-sites/delete', $payload)->assertStatus(429);
+        $this->get('/tools/testing-sites/status')->assertOk();
+        $this->assertDatabaseCount('testing_site_deletions', 1);
+    }
+
     public function test_wrong_confirmation_and_missing_backup_consent_do_not_queue(): void
     {
         [$user, $id, $token, $payload] = $this->deletionFixture();
