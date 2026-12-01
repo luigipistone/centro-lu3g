@@ -184,7 +184,10 @@ class CentroPageController extends Controller
         $scope = $data['scope'] ?? 'global';
         $before = $scope === 'global' ? $themes->current() : $themes->personal($request->user()->id);
         if ($scope === 'global') {
-            $themes->set($data['theme']);
+            DB::transaction(function () use ($themes, $data, $request) {
+                $themes->set($data['theme']);
+                $themes->setPersonal($request->user()->id, null);
+            });
         } else {
             $themes->setPersonal($request->user()->id, $scope === 'inherit' ? null : $data['theme']);
         }

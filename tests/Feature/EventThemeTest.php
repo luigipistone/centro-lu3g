@@ -77,4 +77,20 @@ class EventThemeTest extends TestCase
 
         return $user;
     }
+
+    public function test_publishing_global_theme_ends_authors_preview_even_when_global_is_unchanged(): void
+    {
+        $owner = $this->userWithRole('superadmin');
+        $themes = app(EventThemeService::class);
+        $themes->set('natale');
+        foreach (['standard', 'halloween'] as $preview) {
+            $themes->setPersonal($owner->id, $preview);
+            $this->actingAs($owner)->put(route('settings.event-theme.update'), ['theme' => 'natale', 'scope' => 'global'])->assertRedirect();
+            $this->assertNull($themes->personal($owner->id));
+            $this->assertSame('natale', $themes->forUser($owner->id));
+        }
+        $this->put(route('settings.event-theme.update'), ['theme' => 'pasqua', 'scope' => 'personal'])->assertRedirect();
+        $this->assertSame('natale', $themes->current());
+        $this->assertSame('pasqua', $themes->forUser($owner->id));
+    }
 }
