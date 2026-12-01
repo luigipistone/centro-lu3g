@@ -1,7 +1,6 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { usePage } from '@inertiajs/vue3';
-import { Pause, Play } from '@lucide/vue';
 import { drawSeasonObject, drawSeasonCorner, drawSeasonEffect, isSeasonalTheme } from '@/utils/seasonalArt';
 import { drawSeasonAtmosphere } from '@/utils/seasonalAtmosphere';
 import { christmasEffectDuration, createChristmasStars } from '@/utils/christmasMotion';
@@ -18,9 +17,7 @@ let media, observer, frame = 0, time = 0, last = 0, effectStart = null, visible 
 let pumpkinImage;
 let effectStars = [];
 const effectDuration = () => ({ natale: christmasEffectDuration, pasqua: easterEffectDuration, estate: summerEffectDuration }[theme.value] || 1500);
-const key = () => `centro:season-motion:${page.props.auth?.user?.id || 'guest'}`;
-function readPreference() { try { paused.value = localStorage.getItem(key()) === 'off'; } catch { paused.value = false; } restart(); }
-function toggle() { paused.value = !paused.value; try { localStorage.setItem(key(), paused.value ? 'off' : 'on'); } catch { /* Private mode may disable storage. */ } window.dispatchEvent(new Event('centro:season-motion')); }
+function readPreference() { paused.value = false; restart(); }
 function celebrate() { window.dispatchEvent(new Event('centro:season-celebrate')); }
 function startEffect() { if (!active.value || paused.value || media?.matches || document.hidden) return; effectStars = ({ natale: createChristmasStars, pasqua: createEasterPetals, estate: createSummerRipples }[theme.value]?.() || []); effectStart = time; restart(); }
 function draw() {
@@ -91,10 +88,7 @@ onUnmounted(() => {
 
 <template>
     <template v-if="active">
-        <button v-if="mode === 'control'" type="button" class="icon-btn h-8 w-8 shrink-0" :title="paused ? 'Attiva animazioni stagionali' : 'Pausa animazioni stagionali'" :aria-label="paused ? 'Attiva animazioni stagionali' : 'Pausa animazioni stagionali'" :aria-pressed="!paused" @click="toggle">
-            <Play v-if="paused" class="h-4 w-4" /><Pause v-else class="h-4 w-4" />
-        </button>
-        <button v-else-if="mode === 'object'" type="button" class="season-object" title="Anima il tema" aria-label="Anima il tema stagionale" @click="celebrate">
+        <button v-if="mode === 'object'" type="button" class="season-object" title="Anima il tema" aria-label="Anima il tema stagionale" @click="celebrate">
             <canvas ref="canvas" width="480" height="400" aria-hidden="true" />
         </button>
         <canvas v-else ref="canvas" width="480" height="400" :class="mode === 'effect' ? 'season-fullscreen' : mode === 'atmosphere' ? 'season-atmosphere' : 'season-corner'" aria-hidden="true" />

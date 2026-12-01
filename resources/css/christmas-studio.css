@@ -76,11 +76,15 @@ html[data-event-theme="natale"] #app .widget-card .metric-icon { background: #ff
 html[data-event-theme="natale"] #app [data-widget-type="notes"] .metric-icon { background: #642337 !important; color: #ffe1a5 !important; }
 html[data-event-theme="natale"] #app [data-widget-kind="stat"] .widget-value { position: absolute; right: 20px; bottom: 16px; font: 700 56px/1 'Centro Display',sans-serif; }
 html[data-event-theme="natale"] #app [data-widget-type="clock_date"] .widget-heading { position: static; }
-html[data-event-theme="natale"] #app [data-widget-type="clock_date"] .season-object { position: absolute; right: -12px; bottom: -5px; width: 130px; height: 145px; }
+html[data-event-theme="natale"] #app [data-widget-type="clock_date"] .season-object { position: absolute; right: 0; top: 40px; bottom: auto; width: 90px; height: 75px; }
+html[data-event-theme="natale"] #app [data-widget-type="clock_date"] .widget-heading { padding-right: 64px; }
+html[data-event-theme="natale"] #app [data-widget-type="clock_date"] .season-object::before { content: ''; position: absolute; left: 50%; top: -40px; height: 42px; width: 1px; background: #d1ae60; pointer-events: none; }
 html[data-event-theme="natale"] #app .widget-clock-face { position: relative; z-index: 2; flex-direction: column; align-items: flex-start; justify-content: flex-end; gap: 7px; width: 60%; padding: 0; pointer-events: none; }
 html[data-event-theme="natale"] #app .widget-clock-face strong { font: 700 40px/1 'Centro Display',sans-serif; color: #ffe1a5 !important; }
 html[data-event-theme="natale"] #app .widget-clock-face span { max-width: none; text-align: left; font-size: 11px; }
 html[data-event-theme="natale"] #app .season-corner { width: 135px; height: 112px; opacity: .65; z-index: 0; }
+html[data-event-theme="natale"] #app [data-widget-type="quick_links"] { padding-bottom: 48px; }
+html[data-event-theme="natale"] #app [data-widget-type="quick_links"] .season-corner { left: 16px; right: 16px; bottom: 0; width: calc(100% - 32px); height: 36px; opacity: .9; }
 html[data-event-theme="natale"] #app .widget-data-list { position: relative; z-index: 1; }
 html[data-event-theme="natale"] #app [data-widget-type="quick_links"] a { background: #ffffff10 !important; border-color: #b85c70 !important; }
 html[data-event-theme="natale"] #app .toolbar { color: #f1d5dd; box-shadow: none; }

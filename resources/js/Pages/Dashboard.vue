@@ -902,7 +902,6 @@ watch(
                 </div>
 
                 <div ref="widgetMenu" class="relative flex items-center gap-2">
-                    <SeasonalArtwork mode="control" />
                     <span v-if="saving" class="text-xs font-medium text-gray-400">Salvataggio...</span>
                     <button type="button" class="btn btn-outline" @click="toggleWidgetMenu">
                         <Plus class="h-4 w-4" :stroke-width="1.8" />

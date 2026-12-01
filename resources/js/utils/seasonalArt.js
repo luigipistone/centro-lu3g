@@ -82,8 +82,13 @@ export function drawSeasonCorner(c, theme, time) {
             }
         }
     } else if (theme === 'natale') {
-        c.strokeStyle = colors[1]; c.lineWidth = 2; c.beginPath(); c.moveTo(10, 180); c.quadraticCurveTo(180, 220, 225, 20); c.stroke();
-        for (let i = 0; i < 9; i++) { const x = 45 + i * 20, y = 185 - i * i * 1.8; drawChristmasBulb(c, x, y, i, time); }
+        c.save(); c.scale(1, 5);
+        const wireY = x => 3 + Math.sin(x / 240 * Math.PI) * 7;
+        c.strokeStyle = colors[1]; c.lineWidth = .7; c.beginPath();
+        for (let x = 0; x <= 240; x += 2) c.lineTo(x, wireY(x));
+        c.stroke();
+        for (let i = 0; i < 8; i++) { const x = 15 + i * 30; drawChristmasBulb(c, x, wireY(x), i, time, .45); }
+        c.restore();
     } else if (theme === 'pasqua') {
         drawEasterBranch(c,time);
     } else {
