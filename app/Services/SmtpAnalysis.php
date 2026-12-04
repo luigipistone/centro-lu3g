@@ -30,7 +30,7 @@ class SmtpAnalysis
         }
     }
 
-    public function analyze(string $domain, ?string $selector, string $localPart = 'smtp'): array
+    public function analyze(string $domain, ?string $selector, string $localPart = 'smtp', ?array $expectedDkim = null): array
     {
         $server = app(SmtpServerInventory::class)->inspect($domain, $localPart);
         $selector = $selector ?: ($server['dkim']['selector'] ?? null);
@@ -60,6 +60,7 @@ class SmtpAnalysis
         $dkimState = $server['dkim']['state'] ?? 'error';
         $add('DKIM sul server', ['present' => 'Presente', 'missing' => 'Assente', 'conflict' => 'Conflitto', 'error' => 'Non verificato'][$dkimState], $dkimState === 'present' ? 'Associazioni coerenti e file privato presente. Contenuto della chiave privata non letto; firma non testata.' : 'Nessuna generazione, modifica o attivazione di chiavi.');
         $add('TLS e consegna', 'Non verificati', 'Nessuna connessione SMTP, autenticazione o email di prova effettuata.');
-        return ['domain' => $domain, 'selector' => $selector, 'server' => $server, 'checkedAt' => now()->toIso8601String(), 'records' => $records, 'plan' => $plan];
+        return ['domain' => $domain, 'selector' => $selector, 'server' => $server, 'checkedAt' => now()->toIso8601String(), 'records' => $records, 'plan' => $plan,
+            'checks' => app(SmtpDnsChecklist::class)->build($domain, $selector, $records, $expectedDkim)];
     }
 }

@@ -16,10 +16,43 @@ unique operation ID. A changed inventory rejects the confirmation.
 
 - POST `/tools/smtp-provision/plan`: read-only inventory and confirmation token.
 - POST `/tools/smtp-provision`: confirmed creation of missing resources only.
-- GET `/tools/smtp-provision`: operator's latest twenty operations (not all history).
+- GET `/tools/smtp-provision?page=1`: operator's paginated history, twenty per page.
 - GET `/tools/smtp-provision/{id}`: refresh the operator's operation receipt.
 - POST `/tools/smtp-provision/{id}/password`: reveal only the newly created
   mailbox password, only to the requesting superadmin. No existing passwords.
+- GET `/tools/smtp-provision/{id}/tests`: latest ten test attempts for that operation.
+- POST `/tools/smtp-provision/{id}/tests`: explicitly confirmed single test email.
+  Requires `recipient`, UUID `attemptId`, boolean `confirmed=true`. Only the owning
+  superadmin can use credentials from a completed mailbox creation. Fresh read-only
+  inventory must confirm active domain/mailbox and present DKIM. Removed resources
+  are not restored. Fixed host pro-smtp.lu3g.com, implicit TLS port 465 with normal
+  certificate verification. Fixed message content; no attachments or credentials.
+
+Test attempts are reserved in the database before SMTP and are never automatically
+retried, including after a timeout. Reusing an attempt ID returns its result, never
+resends. `accepted` means SMTP accepted the message, not delivered or SPF/DKIM/DMARC
+PASS. `unknown`/`sending` require checking recipient and logs before a new attempt.
+No passwords or authentication debug traces are stored in the test log. Rate limit:
+three requests per minute per authenticated user. Tests use a mocked sender; changing
+the UI does not itself send real email.
+
+## Interface and DNS checks
+
+The tool has Configuration, DNS and Test tabs, separate copy fields, an explicit
+password reveal, and collapsible paginated history. Changing selection/tab hides
+the password. Creation plans expose their expiration time and return `plan_expired`
+when expired; refreshing the plan requires another explicit confirmation.
+
+DNS queries remain read-only against Google DNS. The checklist distinguishes absent,
+unavailable, conflicting and present records. For owned completed operations it
+compares the DKIM TXT tag set against the generated public record for that selector.
+SPF suggestions preserve existing mechanisms and only insert the LU3G include into
+simple records with a final restrictive all. Multiple SPF, redirect, qualified or
+unrecognized mechanisms require manual review. Include presence is not a full SPF
+evaluation or recursive DNS lookup-budget validation. DMARC presence/basic tag checks
+are not an alignment test. Absent records may be cached; only received message
+headers establish SPF, DKIM and DMARC PASS. Never update MX or publish records
+automatically. Retained operation history does not prove resources still exist.
 
 All responses use `Cache-Control: no-store`. Passwords are generated server-side,
 stored encrypted with the application's key before SSH, sent only over SSH stdin,

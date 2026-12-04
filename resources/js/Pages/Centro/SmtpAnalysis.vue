@@ -1,130 +1,151 @@
 <script setup>
-import { ref, onMounted } from 'vue';
-import { Head, Link } from '@inertiajs/vue3';
-import { ArrowLeft, Search, ShieldCheck, LoaderCircle, Plus, RefreshCw, KeyRound, Copy } from '@lucide/vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
+import { Head, Link, usePage } from '@inertiajs/vue3';
+import { ArrowLeft, Search, ShieldCheck, LoaderCircle, Plus, RefreshCw, Eye, EyeOff, Server, Globe, Send, History, ChevronDown, ChevronLeft, ChevronRight, CheckCircle2, AlertCircle, Clock3 } from '@lucide/vue';
 import Modal from '@/Components/Modal.vue';
+import SmtpCopyField from '@/Components/SmtpCopyField.vue';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 
-const domain = ref('');
-const selector = ref('');
-const localPart = ref('smtp');
-const busy = ref(false);
-const result = ref(null);
-const error = ref('');
-const plan = ref(null);
-const confirmation = ref('');
-const acknowledged = ref(false);
-const operation = ref(null);
-const history = ref([]);
-const password = ref('');
+const domain = ref(''), localPart = ref('smtp'), selector = ref('');
+const busy = ref(''), error = ref(''), result = ref(null), operation = ref(null), activeTab = ref('configuration');
+const advanced = ref(false), historyOpen = ref(false), history = ref([]), historyPage = ref(1), historyMore = ref(false);
+const password = ref(''), plan = ref(null), planError = ref(''), confirmation = ref(''), acknowledged = ref(false);
+const now = ref(Date.now()); let ticker;
+const recipient = ref(usePage().props.auth?.user?.email || ''), sendModal = ref(false), sendConfirmed = ref(false), sendError = ref(''), attemptId = ref(''), attempts = ref([]);
 const labels = { domain: 'Dominio', mailbox: 'Casella SMTP', dkim: 'Chiave e associazioni DKIM' };
-const operationLabels = { complete: 'Completato', running: 'In corso o interrotto: verifica lo stato', unknown: 'Esito da verificare', needs_review: 'Operazione parziale: verifica tecnica necessaria' };
-async function loadHistory() {
-    try { history.value = (await window.axios.get(route('tools.smtp-provision.history'))).data.operations; } catch (_) {}
+const opLabels = { complete: 'Completato', running: 'Da verificare', unknown: 'Esito da verificare', needs_review: 'Verifica tecnica necessaria' };
+const dnsLabels = { match: 'Corrispondente', present: 'Presente', missing: 'Non visibile', conflict: 'Conflitto', mismatch: 'Non corrisponde', review: 'Da verificare', error: 'DNS non disponibile', unknown: 'Non verificato' };
+const tabs = [{ id: 'configuration', title: 'Configurazione', icon: Server }, { id: 'dns', title: 'Record DNS', icon: Globe }, { id: 'test', title: 'Prova invio', icon: Send }];
+const mailbox = computed(() => domain.value.trim() ? `${localPart.value.trim()}@${domain.value.trim().toLowerCase()}` : '');
+const currentOperation = computed(() => operation.value?.mailbox === mailbox.value ? operation.value : null);
+const currentResult = computed(() => result.value?.domain === domain.value.trim().toLowerCase() && result.value?._local === localPart.value.trim() && result.value?._selector === selector.value.trim() ? result.value : null);
+const credentialAvailable = computed(() => currentOperation.value?.result?.created?.includes('mailbox'));
+const testBlockReason = computed(() => {
+    if (!credentialAvailable.value || currentOperation.value?.status !== 'complete') return 'Apri un’operazione completata che abbia creato la casella. Le credenziali di caselle preesistenti non vengono recuperate.';
+    const inventory = currentResult.value?.server;
+    if (inventory?.database?.state !== 'checked') return 'Verifica prima lo stato attuale del server.';
+    if (!inventory.database.domainExists || !inventory.database.domainActive || !inventory.database.mailboxExists || !inventory.database.mailboxActive || inventory.dkim?.state !== 'present') return 'Dominio, casella o DKIM non disponibili. Lo storico non conferma la presenza attuale delle risorse. Nessun ripristino automatico.';
+    return '';
+});
+const testAvailable = computed(() => !testBlockReason.value);
+const remaining = computed(() => plan.value?.expiresAt ? Math.max(0, Math.ceil((Date.parse(plan.value.expiresAt) - now.value) / 1000)) : 300);
+const expired = computed(() => !!plan.value && remaining.value === 0);
+const serverRows = computed(() => ['domain', 'mailbox', 'dkim'].map(kind => {
+    const inventory = currentResult.value?.server; let state = 'Non verificato', ok = false;
+    if (kind === 'dkim' && inventory?.dkim) { ok = inventory.dkim.state === 'present'; state = ({ present: 'Presente', missing: 'Assente', conflict: 'Conflitto' })[inventory.dkim.state] || state; }
+    else if (inventory?.database?.state === 'checked') { ok = inventory.database[kind + 'Exists'] && inventory.database[kind + 'Active']; state = !inventory.database[kind + 'Exists'] ? 'Assente' : ok ? 'Attivo' : 'Disattivato'; }
+    return { kind, label: labels[kind], state, ok };
+}));
+function message(e, fallback) { return e.response?.data?.message || Object.values(e.response?.data?.errors || {}).flat().join(' ') || (e.response?.status === 429 ? 'Troppe richieste ravvicinate. Attendi un minuto.' : fallback); }
+function date(value) { return value ? new Date(value).toLocaleString('it-IT', { timeZone: 'Europe/Rome', dateStyle: 'short', timeStyle: 'short' }) : ''; }
+watch([domain, localPart, selector], () => { password.value = ''; attempts.value = []; error.value = ''; });
+watch(activeTab, () => password.value = '');
+onMounted(() => { loadHistory(); ticker = setInterval(() => now.value = Date.now(), 1000); });
+onBeforeUnmount(() => { clearInterval(ticker); password.value = ''; });
+async function loadHistory(page = historyPage.value) {
+    try { const data = (await window.axios.get(route('tools.smtp-provision.history'), { params: { page } })).data; history.value = data.operations || []; historyPage.value = data.page || page; historyMore.value = !!data.hasMore; }
+    catch (_) { error.value = 'Storico non disponibile.'; }
 }
-onMounted(loadHistory);
+async function fetchAnalysis() {
+    const input = { domain: domain.value.trim().toLowerCase(), localPart: localPart.value.trim(), selector: selector.value.trim() || null };
+    const data = (await window.axios.post(route('tools.smtp-analysis.analyze'), input)).data;
+    result.value = { ...data, _local: input.localPart, _selector: input.selector || '' };
+    if (data.operation && !currentOperation.value) operation.value = data.operation;
+}
+async function analyze() {
+    if (busy.value) return; busy.value = 'analyze'; error.value = '';
+    try { await fetchAnalysis(); await loadAttempts(); } catch (e) { error.value = message(e, 'Analisi non disponibile.'); } finally { busy.value = ''; }
+}
 async function prepare() {
-    if (busy.value) return;
-    busy.value = true; error.value = ''; confirmation.value = ''; acknowledged.value = false; password.value = '';
-    try { plan.value = (await window.axios.post(route('tools.smtp-provision.plan'), { domain: domain.value, localPart: localPart.value })).data; }
-    catch (e) { error.value = e.response?.data?.message || 'Verifica non disponibile.'; }
-    finally { busy.value = false; }
+    if (busy.value) return; busy.value = 'plan'; error.value = ''; planError.value = ''; confirmation.value = ''; acknowledged.value = false; password.value = '';
+    try { plan.value = (await window.axios.post(route('tools.smtp-provision.plan'), { domain: domain.value, localPart: localPart.value })).data; now.value = Date.now(); }
+    catch (e) { const msg = message(e, 'Verifica non disponibile.'); if (plan.value) planError.value = msg; else error.value = msg; } finally { busy.value = ''; }
 }
 async function create() {
-    if (busy.value) return;
-    busy.value = true; error.value = ''; password.value = '';
+    if (busy.value || expired.value) return; busy.value = 'create'; planError.value = ''; password.value = '';
     try {
-        operation.value = (await window.axios.post(route('tools.smtp-provision.create'), { token: plan.value.token, confirmation: confirmation.value, acknowledged: acknowledged.value })).data;
-        plan.value = null;
-    } catch (e) { error.value = e.response?.data?.message || 'Esito da verificare. Non ripetere la creazione: controlla lo storico.'; plan.value = null; }
-    finally { busy.value = false; await loadHistory(); }
+        const data = (await window.axios.post(route('tools.smtp-provision.create'), { token: plan.value.token, confirmation: confirmation.value, acknowledged: acknowledged.value })).data;
+        domain.value = data.domain; localPart.value = data.localPart || data.mailbox.split('@')[0]; selector.value = ''; operation.value = data; plan.value = null; activeTab.value = 'configuration';
+        try { await fetchAnalysis(); } catch (_) { error.value = 'Operazione registrata. Verifica DNS temporaneamente non disponibile.'; }
+    } catch (e) {
+        planError.value = message(e, 'Esito da verificare nello storico. Non ripetere la creazione.');
+        if (!e.response || e.response.status >= 500) { error.value = planError.value; plan.value = null; historyOpen.value = true; }
+    } finally { busy.value = ''; await loadHistory(1); }
+}
+async function loadAttempts() {
+    if (currentOperation.value) attempts.value = (await window.axios.get(route('tools.smtp-provision.tests', { id: currentOperation.value.id }))).data.attempts || [];
 }
 async function check(id) {
-    if (busy.value) return;
-    busy.value = true; password.value = ''; error.value = '';
-    try { operation.value = (await window.axios.get(route('tools.smtp-provision.status', { id }))).data; }
-    catch (_) { error.value = 'Impossibile verificare lo stato.'; }
-    finally { busy.value = false; await loadHistory(); }
+    if (busy.value) return; busy.value = 'check'; error.value = ''; password.value = '';
+    try {
+        const data = (await window.axios.get(route('tools.smtp-provision.status', { id }))).data;
+        domain.value = data.domain; localPart.value = data.localPart || data.mailbox.split('@')[0]; selector.value = ''; operation.value = data; historyOpen.value = false; activeTab.value = 'configuration';
+        await fetchAnalysis(); await loadAttempts();
+    } catch (e) { error.value = message(e, 'Verifica non disponibile.'); } finally { busy.value = ''; await loadHistory(); }
 }
 async function reveal() {
-    try { password.value = (await window.axios.post(route('tools.smtp-provision.password', { id: operation.value.id }))).data.password; }
-    catch (_) { error.value = 'Credenziale non disponibile.'; }
+    if (password.value) { password.value = ''; return; } if (busy.value || !currentOperation.value) return;
+    const id = currentOperation.value.id; busy.value = 'password';
+    try { const data = (await window.axios.post(route('tools.smtp-provision.password', { id }))).data; if (currentOperation.value?.id === id && activeTab.value === 'configuration') password.value = data.password; }
+    catch (e) { error.value = message(e, 'Credenziale non disponibile.'); } finally { busy.value = ''; }
 }
-async function copyPassword() {
-    try { await navigator.clipboard.writeText(password.value); } catch (_) { error.value = 'Copia non disponibile. Seleziona la password manualmente.'; }
-}
-const states = { present: 'Record presente', missing: 'Record assente', error: 'Lettura non riuscita', unknown: 'Non verificato' };
-async function analyze() {
-    if (busy.value) return;
-    busy.value = true; error.value = ''; result.value = null;
+function openSend() { sendError.value = ''; sendConfirmed.value = false; attemptId.value = crypto.randomUUID(); sendModal.value = true; }
+async function sendTest() {
+    if (busy.value || !sendConfirmed.value || !currentOperation.value) return; busy.value = 'send'; sendError.value = '';
     try {
-        const response = await window.axios.post(route('tools.smtp-analysis.analyze'), { domain: domain.value, selector: selector.value.trim() || null, localPart: localPart.value.trim() });
-        result.value = response.data;
-    } catch (e) {
-        error.value = Object.values(e.response?.data?.errors || {}).flat().join(' ') || (e.response?.status === 429 ? 'Troppe analisi ravvicinate. Riprova tra un minuto.' : 'Analisi non disponibile. Riprova.');
-    } finally { busy.value = false; }
+        const data = (await window.axios.post(route('tools.smtp-provision.send-test', { id: currentOperation.value.id }), { recipient: recipient.value.trim(), attemptId: attemptId.value, confirmed: true })).data;
+        attempts.value = [data.attempt, ...attempts.value.filter(a => a.id !== data.attempt.id)]; sendModal.value = false;
+    } catch (e) { sendError.value = message(e, 'Esito non confermato. Aggiorna gli esiti prima di effettuare un nuovo invio.'); } finally { busy.value = ''; }
 }
+async function refreshAttempts() { if (busy.value) return; busy.value = 'attempts'; try { await loadAttempts(); } catch (_) { error.value = 'Esiti non disponibili.'; } finally { busy.value = ''; } }
 </script>
 
 <template>
     <Head title="SMTP" />
     <AuthenticatedLayout>
-        <template #header>
-            <Link :href="route('tools.index')" class="inline-flex items-center gap-2 text-sm text-gray-500"><ArrowLeft class="h-4 w-4" />Torna agli strumenti</Link>
-            <h2 class="mt-2 text-xl font-semibold text-gray-900">SMTP</h2>
-        </template>
-        <main class="mx-auto max-w-[1600px] space-y-6 px-4 py-8 sm:px-6 lg:px-8">
-            <div class="flex items-center gap-2 text-sm text-gray-500"><ShieldCheck class="h-5 w-5 shrink-0" />Analisi in sola lettura · Creazione solo previa conferma<span v-if="result"> · {{ result.server?.state === 'connected' ? 'Collegamento server riuscito' : 'Inventario server non disponibile' }}</span></div>
-            <form class="flex flex-wrap items-end gap-4" @submit.prevent="analyze">
-                <label class="min-w-0 flex-1 basis-64 text-sm font-medium text-gray-700">Dominio<input v-model="domain" :disabled="busy" required maxlength="253" placeholder="esempio.it" class="form-control mt-2 w-full" autocapitalize="none" spellcheck="false" /></label>
-                <label class="min-w-0 flex-1 basis-64 text-sm font-medium text-gray-700">Selettore DKIM (facoltativo)<input v-model="selector" :disabled="busy" maxlength="63" class="form-control mt-2 w-full" autocapitalize="none" spellcheck="false" /></label>
-                <label class="min-w-0 flex-1 basis-48 text-sm font-medium text-gray-700">Casella (prima di @)<input v-model="localPart" :disabled="busy" required maxlength="64" class="form-control mt-2 w-full" autocapitalize="none" spellcheck="false" /></label>
-                <button class="btn btn-primary" :disabled="busy || !domain.trim()"><LoaderCircle v-if="busy" class="h-4 w-4 animate-spin" /><Search v-else class="h-4 w-4" />{{ busy ? 'Analisi in corso' : 'Analizza e simula' }}</button>
-                <button type="button" class="btn btn-secondary" :disabled="busy || !domain.trim() || !localPart.trim()" @click="prepare"><Plus class="h-4 w-4" />Prepara creazione</button>
-            </form>
-            <p v-if="error" role="alert" class="text-sm text-red-600">{{ error }}</p>
-            <section v-if="operation" class="space-y-3 border-y border-gray-200 py-5" aria-live="polite">
-                <h3 class="font-semibold text-gray-900 break-all">{{ operation.mailbox }}</h3>
-                <p class="text-sm text-gray-700">{{ operationLabels[operation.status] || operation.status }}</p>
-                <p v-if="operation.result?.created?.length" class="text-sm text-gray-700">Creati: {{ operation.result.created.map(item => labels[item]).join(', ') }}</p>
-                <button class="btn btn-secondary" :disabled="busy" @click="check(operation.id)"><RefreshCw class="h-4 w-4" />Verifica stato</button>
-                <button v-if="operation.result?.created?.includes('mailbox')" class="btn btn-secondary" @click="reveal"><KeyRound class="h-4 w-4" />Mostra nuova password</button>
-                <div v-if="password" class="flex flex-wrap items-center gap-3"><code class="select-all break-all text-gray-900">{{ password }}</code><button class="btn btn-secondary" title="Copia password" @click="copyPassword"><Copy class="h-4 w-4" /></button><button class="text-sm text-gray-600" @click="password = ''">Nascondi</button></div>
-                <div v-if="operation.result?.dkimRecord" class="space-y-2 text-sm text-gray-700"><p>Record TXT da pubblicare nel DNS di {{ operation.domain }}:</p><code class="block break-all">{{ operation.result.dkimRecord.name }}</code><code class="block break-all select-all">{{ operation.result.dkimRecord.value }}</code></div>
+        <template #header><Link :href="route('tools.index')" class="inline-flex items-center gap-2 text-sm text-gray-500"><ArrowLeft :size="16" />Torna agli strumenti</Link><h2 class="mt-2 text-xl font-semibold text-gray-900">SMTP</h2></template>
+        <main class="smtp-workspace">
+            <header class="workspace-heading"><span class="scope"><ShieldCheck :size="16" />Solo superadmin</span><button class="quiet-button" :aria-expanded="historyOpen" @click="historyOpen = !historyOpen"><History :size="16" />Operazioni<ChevronDown :size="14" /></button></header>
+            <section v-if="historyOpen" class="history-section"><div class="section-heading"><h3>Le tue operazioni</h3><span class="muted text-xs">Pagina {{ historyPage }}</span></div><p v-if="!history.length" class="muted text-sm py-4">Nessuna operazione registrata.</p>
+                <div v-for="item in history" :key="item.id" class="history-row"><div class="min-w-0"><strong class="break-all text-sm">{{ item.local_part }}@{{ item.domain }}</strong><div class="muted text-xs mt-1">{{ date(item.created_at) }}</div></div><span class="text-xs muted">{{ opLabels[item.status] }}</span><button class="icon-button" :disabled="!!busy" :title="`Apri ${item.local_part}@${item.domain}`" :aria-label="`Apri ${item.local_part}@${item.domain}`" @click="check(item.id)"><ChevronRight :size="18" /></button></div>
+                <footer class="flex justify-end gap-2 pt-3"><button class="icon-button" title="Pagina precedente" :disabled="historyPage <= 1 || !!busy" @click="loadHistory(historyPage - 1)"><ChevronLeft :size="18" /></button><button class="icon-button" title="Pagina successiva" :disabled="!historyMore || !!busy" @click="loadHistory(historyPage + 1)"><ChevronRight :size="18" /></button></footer>
             </section>
-            <details v-if="history.length" class="text-sm text-gray-700"><summary class="cursor-pointer">Le tue ultime operazioni</summary><div v-for="item in history" :key="item.id" class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 py-3"><span class="min-w-0 break-all">{{ item.local_part }}@{{ item.domain }} · {{ operationLabels[item.status] || item.status }}</span><button class="btn btn-secondary" :disabled="busy" @click="check(item.id)">Dettagli</button></div></details>
-            <div v-if="result" class="space-y-6" aria-live="polite">
-                <div class="flex flex-wrap items-center justify-between gap-2"><h3 class="text-lg font-semibold text-gray-900 break-all">{{ result.domain }}</h3><span class="text-xs text-gray-500">{{ new Date(result.checkedAt).toLocaleString('it-IT', { timeZone: 'Europe/Rome' }) }} · DNS Google</span></div>
-                <section>
-                    <h3 class="mb-3 text-base font-semibold text-gray-900">Piano di simulazione</h3>
-                    <div v-for="step in result.plan" :key="step.item" class="grid gap-2 border-b border-gray-200 py-4 sm:grid-cols-[180px_150px_minmax(0,1fr)]">
-                        <strong class="text-sm text-gray-900">{{ step.item }}</strong><span class="text-sm text-gray-600">{{ step.state }}</span>
-                        <div class="min-w-0 text-sm text-gray-600"><p>{{ step.detail }}</p><code v-if="step.proposal" class="mt-2 block break-all text-gray-900">{{ step.proposal }}</code></div>
-                    </div>
-                </section>
-                <section>
-                    <h3 class="mb-3 text-base font-semibold text-gray-900">Record rilevati</h3>
-                    <details v-for="(record, name) in result.records" :key="name" class="border-b border-gray-200 py-3">
-                        <summary class="cursor-pointer text-sm text-gray-900">{{ name }} · {{ states[record.state] }} <span v-if="record.values.length">({{ record.values.length }})</span></summary>
-                        <code v-for="(value, index) in record.values" :key="index" class="mt-3 block whitespace-pre-wrap break-all text-xs text-gray-600">{{ value }}</code>
-                    </details>
-                </section>
-            </div>
+            <form class="connection-bar" @submit.prevent="analyze"><label>Dominio<input v-model="domain" :disabled="!!busy" required maxlength="253" placeholder="esempio.it" class="form-control" autocapitalize="none" spellcheck="false" /></label><label>Casella<input v-model="localPart" :disabled="!!busy" required maxlength="64" class="form-control" autocapitalize="none" spellcheck="false" /></label><button class="btn btn-primary" :disabled="!!busy || !domain.trim() || !localPart.trim()"><LoaderCircle v-if="busy === 'analyze'" :size="16" class="animate-spin" /><Search v-else :size="16" />Verifica</button><button type="button" class="quiet-button" :aria-expanded="advanced" @click="advanced = !advanced"><ChevronDown :size="16" />Avanzate</button><label v-if="advanced" class="advanced-field">Selettore DKIM (facoltativo)<input v-model="selector" :disabled="!!busy" maxlength="63" class="form-control" autocapitalize="none" spellcheck="false" /></label></form>
+            <p v-if="error" role="alert" class="notice warning"><AlertCircle :size="18" />{{ error }}</p>
+            <div class="account-heading"><div class="min-w-0"><h3 class="break-all">{{ mailbox || 'Configurazione SMTP' }}</h3><p class="muted text-xs mt-1">{{ currentResult ? `Ultima verifica ${date(currentResult.checkedAt)}` : 'Nessuna verifica recente' }}<span v-if="currentOperation"> · {{ opLabels[currentOperation.status] }}</span></p></div><button class="quiet-button" :disabled="!!busy || !domain.trim() || !localPart.trim()" @click="prepare"><Plus :size="16" />Prepara creazione</button></div>
+            <nav class="work-tabs" aria-label="Sezioni SMTP"><button v-for="tab in tabs" :key="tab.id" :class="{ selected: activeTab === tab.id }" :aria-current="activeTab === tab.id ? 'page' : undefined" @click="activeTab = tab.id"><component :is="tab.icon" :size="17" /><span>{{ tab.title }}</span></button></nav>
+            <section v-if="activeTab === 'configuration'" class="work-section" aria-label="Configurazione SMTP">
+                <div class="configuration-grid"><div><div class="section-heading"><h3>Connessione</h3><span class="muted text-xs">TLS implicito</span></div><div class="credentials-grid"><SmtpCopyField label="Host SMTP" value="pro-smtp.lu3g.com" /><SmtpCopyField label="Porta" value="465" /><SmtpCopyField label="Sicurezza" value="SSL/TLS" /><SmtpCopyField label="Username" :value="mailbox" /></div>
+                    <div class="password-row"><div class="min-w-0 flex-1"><SmtpCopyField v-if="password" label="Password" :value="password" /><template v-else><span class="field-label">Password</span><p class="text-sm mt-2">{{ credentialAvailable ? '••••••••••••••••' : 'Non disponibile per questa selezione' }}</p></template></div><button v-if="credentialAvailable" class="icon-button" :disabled="!!busy" :title="password ? 'Nascondi password' : 'Mostra password'" :aria-label="password ? 'Nascondi password' : 'Mostra password'" @click="reveal"><EyeOff v-if="password" :size="18" /><Eye v-else :size="18" /></button></div><p v-if="!credentialAvailable" class="muted text-xs mt-3">Le credenziali salvate sono disponibili aprendo la relativa operazione. Nessun recupero o reset di password esistenti.</p></div>
+                    <aside class="inventory"><div class="section-heading"><h3>Risorse sul server</h3><ShieldCheck :size="17" /></div><div v-for="row in serverRows" :key="row.kind" class="inventory-row"><span>{{ row.label }}</span><span class="state" :class="{ good: row.ok }"><CheckCircle2 v-if="row.ok" :size="15" /><span v-else class="state-dot" />{{ row.state }}</span></div><p class="muted text-xs mt-4">Le risorse esistenti restano invariate. Ogni creazione richiede una conferma separata.</p><button v-if="currentOperation && currentOperation.status !== 'complete'" class="quiet-button mt-3" :disabled="!!busy" @click="check(currentOperation.id)"><RefreshCw :size="15" />Verifica operazione</button></aside></div>
+                <footer class="section-footer"><span class="muted text-xs">Nessuna modifica ai DNS o alla configurazione mail.</span><button class="quiet-button" @click="activeTab = 'dns'">Record DNS<ChevronRight :size="16" /></button></footer>
+            </section>
+            <section v-else-if="activeTab === 'dns'" class="work-section" aria-label="Record DNS">
+                <div class="section-heading"><div><h3>Record pubblici</h3><p class="muted text-xs mt-1">{{ currentResult ? `DNS Google · ${date(currentResult.checkedAt)}` : 'Verifica non ancora eseguita' }}</p></div><button class="quiet-button" :disabled="!!busy || !domain.trim()" @click="analyze"><RefreshCw :size="16" :class="{ 'animate-spin': busy === 'analyze' }" />Aggiorna DNS</button></div><div v-if="!currentResult" class="empty-state"><Globe :size="30" /><p>Nessun risultato DNS per questa selezione.</p></div>
+                <article v-for="record in currentResult?.checks || []" :key="record.kind" class="dns-record"><header class="dns-record-heading"><div><h4>{{ record.kind }}</h4><span class="muted text-xs">TXT</span></div><span class="state" :class="{ good: ['present', 'match'].includes(record.state), attention: ['missing', 'conflict', 'mismatch', 'review'].includes(record.state) }"><CheckCircle2 v-if="['present', 'match'].includes(record.state)" :size="15" /><AlertCircle v-else :size="15" />{{ dnsLabels[record.state] }}</span></header>
+                    <div class="dns-fields"><SmtpCopyField :label="`Nome / Host ${record.kind}`" :value="record.name || ''" /><SmtpCopyField v-if="record.proposal" :label="record.state === 'match' ? 'Valore DKIM' : `Valore proposto ${record.kind}`" :value="record.proposal" multiline /><SmtpCopyField v-else-if="record.current.length === 1" :label="`Valore pubblicato ${record.kind}`" :value="record.current[0]" multiline /><p v-else class="muted text-sm">{{ record.current.length ? 'Piu valori pubblicati: verifica i dettagli.' : 'Nessun valore disponibile.' }}</p></div><p class="muted text-xs mt-3 leading-relaxed">{{ record.detail }}</p><details v-if="record.current.length && (record.proposal && record.state !== 'match' || record.current.length > 1)" class="dns-details"><summary>Valori pubblicati ({{ record.current.length }})</summary><code v-for="(value, index) in record.current" :key="index">{{ value }}</code></details>
+                </article><p v-if="currentResult" class="muted text-xs mt-5">Una risposta assente puo dipendere dalla cache DNS. SPF, DKIM e DMARC PASS si verificano sul messaggio ricevuto, non dalla sola presenza dei record.</p><details v-if="currentResult" class="dns-details mt-5"><summary>Altri record DNS</summary><div v-for="kind in ['NS', 'MX', 'A']" :key="kind" class="py-3"><strong class="text-xs">{{ kind }}</strong><code v-for="value in currentResult.records[kind]?.values || []" :key="value">{{ value }}</code></div></details><footer class="section-footer"><span class="muted text-xs">Pubblicazione manuale · MX invariati</span><button class="quiet-button" @click="activeTab = 'test'">Prova invio<ChevronRight :size="16" /></button></footer>
+            </section>
+            <section v-else class="work-section" aria-label="Prova invio"><div class="section-heading"><h3>Email di prova</h3><Send :size="18" /></div><div class="test-grid"><div><span class="field-label">Mittente</span><p class="break-all text-sm mt-2">{{ mailbox || 'Nessuna casella selezionata' }}</p></div><div><span class="field-label">Oggetto</span><p class="break-all text-sm mt-2">Prova SMTP Centro - {{ mailbox }}</p></div></div><form class="test-form" @submit.prevent="openSend"><label>Email destinatario<input v-model="recipient" type="email" required maxlength="254" class="form-control" :disabled="!!busy || !testAvailable" /></label><button class="btn btn-primary" :disabled="!!busy || !testAvailable || !recipient.trim()"><Send :size="16" />Prepara invio</button></form><p v-if="!testAvailable" class="notice"><AlertCircle :size="18" />{{ testBlockReason }}</p><p class="muted text-xs mt-3">Un solo messaggio, senza allegati o credenziali. Il destinatario e l'invio richiedono conferma.</p>
+                <div class="section-heading mt-8"><h3>Ultimi esiti</h3><button class="icon-button" title="Aggiorna esiti" aria-label="Aggiorna esiti" :disabled="!!busy || !currentOperation" @click="refreshAttempts"><RefreshCw :size="17" /></button></div><p v-if="!attempts.length" class="muted text-sm py-4">Nessun invio di prova registrato per questa operazione.</p><div v-for="attempt in attempts" :key="attempt.id" class="attempt-row"><CheckCircle2 v-if="attempt.status === 'accepted'" :size="19" class="good" /><Clock3 v-else :size="19" /><div class="min-w-0"><strong class="text-sm">{{ attempt.status === 'accepted' ? 'Accettata dal server SMTP' : 'Esito da verificare' }}</strong><p class="muted text-xs break-all mt-1">{{ attempt.recipient }} · {{ date(attempt.created_at) }}</p><p class="muted text-xs mt-2">{{ attempt.status === 'accepted' ? 'Consegna, SPF, DKIM e DMARC da controllare nell’originale ricevuto.' : 'Nessun reinvio automatico. Controlla la casella destinataria e i log prima di riprovare.' }}<span v-if="attempt.smtp_code"> Codice SMTP: {{ attempt.smtp_code }}.</span></p></div></div>
+            </section>
         </main>
-        <Modal :show="!!plan" max-width="lg" :closeable="!busy" @close="plan = null">
-            <div v-if="plan" class="space-y-4 p-6">
-                <h3 class="text-lg font-semibold text-gray-900">Conferma creazione SMTP</h3>
-                <p class="break-all text-sm text-gray-700">{{ plan.localPart }}@{{ plan.domain }}</p>
-                <div v-for="(label, kind) in labels" :key="kind" class="flex justify-between gap-3 text-sm text-gray-700"><span>{{ label }}</span><strong>{{ plan.actions.includes(kind) ? 'Da creare' : 'Esistente: invariato' }}</strong></div>
-                <template v-if="plan.actions.length">
-                    <p class="text-sm text-gray-600">Le risorse esistenti non vengono aggiornate. Nessuna email inviata e nessun DNS modificato. La nuova password riguarda solo una casella appena creata.</p>
-                    <p v-if="plan.actions.includes('dkim')" class="text-sm text-gray-600">Per il nuovo DKIM saranno aggiunte le associazioni e ricaricato OpenDKIM, senza riavvio.</p>
-                    <label class="block text-sm text-gray-700">Scrivi {{ plan.domain }} per confermare<input v-model="confirmation" :disabled="busy" class="form-control mt-2 w-full" autocomplete="off" /></label>
-                    <label class="flex items-start gap-2 text-sm text-gray-700"><input v-model="acknowledged" type="checkbox" :disabled="busy" class="mt-1" />Confermo la creazione delle sole risorse mancanti.</label>
-                    <div class="flex flex-wrap justify-end gap-3"><button class="btn btn-secondary" :disabled="busy" @click="plan = null">Annulla</button><button class="btn btn-primary" :disabled="busy || !acknowledged || confirmation !== plan.domain" @click="create"><LoaderCircle v-if="busy" class="h-4 w-4 animate-spin" /><Plus v-else class="h-4 w-4" />{{ busy ? 'Creazione in corso' : 'Conferma e crea' }}</button></div>
-                </template>
-                <template v-else><p class="text-sm text-gray-700">Tutte le risorse sono presenti. Nessuna operazione necessaria.</p><button class="btn btn-secondary" @click="plan = null">Chiudi</button></template>
-            </div>
-        </Modal>
+        <Modal :show="!!plan" max-width="lg" :closeable="!busy" @close="plan = null"><div v-if="plan" class="smtp-dialog"><h3>Conferma creazione SMTP</h3><p class="muted break-all text-sm">{{ plan.localPart }}@{{ plan.domain }}</p><div class="plan-items"><div v-for="(label, kind) in labels" :key="kind"><span>{{ label }}</span><strong>{{ plan.actions.includes(kind) ? 'Da creare' : 'Esistente: invariato' }}</strong></div></div><p v-if="planError" class="notice warning" role="alert">{{ planError }}</p><template v-if="plan.actions.length"><p class="muted text-xs">Nessun reset di password esistenti, nessuna email inviata, nessuna modifica DNS.<span v-if="plan.actions.includes('dkim')"> Il nuovo DKIM richiede l'aggiunta delle associazioni e la ricarica di OpenDKIM, senza riavvio.</span></p><p class="expiry" :class="{ attention: expired }"><Clock3 :size="15" />{{ expired ? 'Piano scaduto. Nessuna creazione avviata.' : `Conferma valida per ${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}` }}<button v-if="expired || planError" class="quiet-button" :disabled="!!busy" @click="prepare"><RefreshCw :size="15" />Aggiorna piano</button></p><label>Scrivi {{ plan.domain }} per confermare<input v-model="confirmation" :disabled="!!busy || expired" class="form-control mt-2 w-full" autocomplete="off" /></label><label class="check-label"><input v-model="acknowledged" type="checkbox" :disabled="!!busy || expired" />Confermo la creazione delle sole risorse mancanti.</label><footer><button class="btn btn-secondary" :disabled="!!busy" @click="plan = null">Annulla</button><button class="btn btn-primary" :disabled="!!busy || expired || !acknowledged || confirmation !== plan.domain" @click="create"><LoaderCircle v-if="busy === 'create'" :size="16" class="animate-spin" /><Plus v-else :size="16" />{{ busy === 'create' ? 'Creazione in corso' : 'Conferma e crea' }}</button></footer></template><template v-else><p class="text-sm">Tutte le risorse sono presenti. Nessuna operazione necessaria.</p><footer><button class="btn btn-secondary" @click="plan = null">Chiudi</button></footer></template></div></Modal>
+        <Modal :show="sendModal" max-width="lg" :closeable="!busy" @close="sendModal = false"><div class="smtp-dialog"><h3>Conferma email di prova</h3><dl class="send-summary"><dt>Da</dt><dd>{{ mailbox }}</dd><dt>A</dt><dd>{{ recipient.trim() }}</dd><dt>Oggetto</dt><dd>Prova SMTP Centro - {{ mailbox }}</dd></dl><p class="muted text-sm">Un solo messaggio di test. Nessun allegato e nessuna password inclusi.</p><p v-if="sendError" role="alert" class="notice warning">{{ sendError }}</p><label class="check-label"><input v-model="sendConfirmed" type="checkbox" :disabled="!!busy" />Confermo l'invio a questo destinatario.</label><footer><button class="btn btn-secondary" :disabled="!!busy" @click="sendModal = false">Annulla</button><button class="btn btn-primary" :disabled="!!busy || !sendConfirmed" @click="sendTest"><LoaderCircle v-if="busy === 'send'" :size="16" class="animate-spin" /><Send v-else :size="16" />{{ busy === 'send' ? 'Invio in corso' : 'Conferma e invia' }}</button></footer></div></Modal>
     </AuthenticatedLayout>
 </template>
+
+<style scoped>
+.smtp-dialog .btn-secondary{color:hsl(var(--foreground))}.smtp-dialog input[type="checkbox"]{accent-color:var(--smtp-accent,hsl(var(--primary-app)))}
+:global(html[data-event-theme="natale"] .smtp-workspace),:global(html[data-event-theme="natale"] .smtp-dialog),:global(html[data-event-theme="halloween"] .smtp-workspace),:global(html[data-event-theme="halloween"] .smtp-dialog){--smtp-accent:#ffd28c;--smtp-good:#7fdbb5;--smtp-attention:#f5cb83;--smtp-warning:#ffbec4}
+.smtp-workspace{max-width:1400px;margin:0 auto;padding:24px 28px 48px;color:hsl(var(--foreground))}.workspace-heading,.section-heading,.account-heading,.section-footer{display:flex;align-items:center;justify-content:space-between;gap:16px}.scope,.quiet-button,.state,.expiry{display:inline-flex;align-items:center;gap:8px}.scope{font-size:12px;color:hsl(var(--muted-foreground))}.quiet-button{font-size:13px;font-weight:600;padding:8px 10px;border-radius:6px;flex-shrink:0}.quiet-button:hover,.icon-button:hover{background:hsl(var(--primary-app) / .1);color:var(--smtp-accent,hsl(var(--primary-app)))}.icon-button{display:grid;place-items:center;height:34px;width:34px;border-radius:6px;flex-shrink:0}button:disabled{opacity:.45;cursor:not-allowed}button:focus-visible{outline:2px solid hsl(var(--primary-app));outline-offset:3px}.muted,.field-label{color:hsl(var(--muted-foreground))}.field-label{font-size:12px}
+.connection-bar{display:grid;grid-template-columns:minmax(200px,1.5fr) minmax(150px,1fr) auto auto;align-items:end;gap:14px;padding:22px 0;border-bottom:1px solid hsl(var(--border-soft))}label{display:block;font-size:13px;font-weight:500;min-width:0}.connection-bar input,.test-form input{display:block;width:100%;margin-top:8px}.advanced-field{grid-column:1 / 3}.account-heading{padding:24px 0 18px}h3{font-size:15px;line-height:1.4;font-weight:650}.account-heading h3{font-size:18px}.work-tabs{display:flex;gap:24px;border-bottom:1px solid hsl(var(--border-soft))}.work-tabs button{display:flex;align-items:center;justify-content:center;gap:8px;padding:14px 0;font-size:13px;font-weight:600;border-bottom:2px solid transparent;margin-bottom:-1px;color:hsl(var(--muted-foreground))}.work-tabs button.selected{color:var(--smtp-accent,hsl(var(--primary-app)));border-bottom-color:var(--smtp-accent,hsl(var(--primary-app)))}.work-section{padding-top:24px}
+.configuration-grid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:40px}.credentials-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px 28px;margin-top:18px}.password-row{display:flex;align-items:center;gap:12px;border-top:1px solid hsl(var(--border-soft));padding-top:16px;margin-top:22px}.inventory{border-left:1px solid hsl(var(--border-soft));padding-left:28px}.inventory-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 0;border-bottom:1px solid hsl(var(--border-soft));font-size:13px}.state{font-size:12px;flex-shrink:0}.state-dot{width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.5}.good{color:var(--smtp-good,#148361)}.attention{color:var(--smtp-attention,#ad5b09)}
+:global(html.dark .smtp-workspace .good){color:#6bddb1}
+:global(html.dark .smtp-workspace .attention),:global(html.dark .smtp-dialog .attention){color:#f2c276}
+.section-footer{border-top:1px solid hsl(var(--border-soft));margin-top:32px;padding-top:14px}.notice{display:flex;align-items:flex-start;gap:10px;font-size:13px;padding:12px 0;line-height:1.5}.notice svg{flex:none;margin-top:1px}.warning{color:var(--smtp-warning,#bd3544)}
+:global(html.dark .smtp-workspace .warning),:global(html.dark .smtp-dialog .warning){color:#ffb6bc}
+.history-section{padding:18px 0;border-bottom:1px solid hsl(var(--border-soft))}.history-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:16px;padding:13px 0;border-bottom:1px solid hsl(var(--border-soft))}.empty-state{min-height:180px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;color:hsl(var(--muted-foreground));font-size:14px}.dns-record{padding:22px 0;border-bottom:1px solid hsl(var(--border-soft))}.dns-record-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}.dns-record h4{font-size:14px;font-weight:700}.dns-fields{display:grid;grid-template-columns:minmax(0,.6fr) minmax(0,1.4fr);gap:28px;align-items:start}.dns-details{font-size:12px;color:hsl(var(--muted-foreground));margin-top:12px}.dns-details summary{cursor:pointer;padding:6px 0}.dns-details code{display:block;overflow-wrap:anywhere;white-space:pre-wrap;padding:8px 0}.test-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;margin:20px 0}.test-form{display:flex;align-items:flex-end;gap:16px;max-width:740px}.test-form label{flex:1}.attempt-row{display:flex;gap:12px;padding:16px 0;border-top:1px solid hsl(var(--border-soft))}.attempt-row>svg{flex:none;margin-top:2px}
+.smtp-dialog{padding:24px;color:hsl(var(--foreground));background:hsl(var(--card));display:flex;flex-direction:column;gap:16px}.smtp-dialog h3{font-size:18px}.smtp-dialog footer{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:6px}.plan-items>div{display:flex;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid hsl(var(--border-soft));font-size:13px}.plan-items strong{text-align:right}.check-label{display:flex;align-items:flex-start;gap:10px;line-height:1.5}.check-label input{margin-top:3px;flex:none}.expiry{flex-wrap:wrap;font-size:12px}.send-summary{display:grid;grid-template-columns:58px minmax(0,1fr);gap:12px;font-size:13px}.send-summary dt{color:hsl(var(--muted-foreground))}.send-summary dd{overflow-wrap:anywhere}
+@media(max-width:760px){.smtp-workspace{padding:18px 16px 36px}.connection-bar{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.connection-bar>label:first-child{grid-column:1 / -1}.connection-bar>.btn{align-self:end}.connection-bar>.quiet-button{justify-self:start}.advanced-field{grid-column:1 / -1}.account-heading{align-items:flex-start;flex-direction:column;gap:8px}.work-tabs{gap:8px}.work-tabs button{flex:1;font-size:12px;gap:5px}.configuration-grid{grid-template-columns:minmax(0,1fr);gap:28px}.inventory{padding-left:0;border-left:none;border-top:1px solid hsl(var(--border-soft));padding-top:20px}.dns-fields{grid-template-columns:minmax(0,1fr);gap:10px}.test-grid{grid-template-columns:minmax(0,1fr);gap:16px}.test-form{align-items:stretch;flex-direction:column}.section-footer{align-items:flex-start}.history-row{gap:8px;grid-template-columns:minmax(0,1fr) auto}.history-row>span{grid-column:1;grid-row:2}.history-row>.icon-button{grid-column:2;grid-row:1 / 3}.smtp-dialog{padding:20px}}
+</style>

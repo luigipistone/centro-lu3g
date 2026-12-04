@@ -64,7 +64,7 @@ class SmtpProvisionTest extends TestCase
         $payload = json_decode(Crypt::decryptString($plan['token']), true);
         $payload['actions'] = ['mailbox']; $payload['expires'] = time() - 1;
         $input['token'] = Crypt::encryptString(json_encode($payload));
-        $this->postJson('/tools/smtp-provision', $input)->assertStatus(422);
+        $this->postJson('/tools/smtp-provision', $input)->assertStatus(422)->assertJsonPath('code', 'plan_expired');
         $payload['expires'] = time() + 300; $payload['user'] = 'another';
         $input['token'] = Crypt::encryptString(json_encode($payload));
         $this->postJson('/tools/smtp-provision', $input)->assertStatus(422);

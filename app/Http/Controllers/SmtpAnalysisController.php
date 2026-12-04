@@ -31,6 +31,12 @@ class SmtpAnalysisController extends Controller
         ]);
         if ($validator->fails()) return response()->json(['errors' => $validator->errors()], 422);
         $data = $validator->validated();
-        return response()->json($analysis->analyze($data['domain'], $data['selector'] ?? null, $data['localPart'] ?? 'smtp'));
+        $operation = DB::table('smtp_provision_operations')->where('user_id', (string) $request->user()->id)->where('domain', $data['domain'])
+            ->where('local_part', $data['localPart'] ?? 'smtp')->where('status', 'complete')->latest('created_at')->first(['id', 'domain', 'local_part', 'status', 'result']);
+        $expected = $operation ? (json_decode($operation->result ?? '{}', true)['dkimRecord'] ?? null) : null;
+        $response = $analysis->analyze($data['domain'], $data['selector'] ?? null, $data['localPart'] ?? 'smtp', $expected);
+        $response['operation'] = $operation ? ['id' => $operation->id, 'domain' => $operation->domain, 'localPart' => $operation->local_part,
+            'mailbox' => $operation->local_part.'@'.$operation->domain, 'status' => $operation->status, 'result' => json_decode($operation->result ?? '{}', true)] : null;
+        return response()->json($response)->header('Cache-Control', 'no-store');
     }
 }

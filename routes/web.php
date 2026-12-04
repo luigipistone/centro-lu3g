@@ -91,6 +91,8 @@ Route::middleware('auth')->group(function () {
     Route::post('/tools/smtp-provision/plan', [\App\Http\Controllers\SmtpProvisionController::class, 'plan'])->middleware('throttle:6,1,smtp-plan:')->name('tools.smtp-provision.plan');
     Route::post('/tools/smtp-provision', [\App\Http\Controllers\SmtpProvisionController::class, 'create'])->middleware('throttle:3,1,smtp-create:')->name('tools.smtp-provision.create');
     Route::get('/tools/smtp-provision', [\App\Http\Controllers\SmtpProvisionController::class, 'history'])->name('tools.smtp-provision.history');
+    Route::get('/tools/smtp-provision/{id}/tests', [\App\Http\Controllers\SmtpTestController::class, 'index'])->whereUuid('id')->name('tools.smtp-provision.tests');
+    Route::post('/tools/smtp-provision/{id}/tests', [\App\Http\Controllers\SmtpTestController::class, 'send'])->whereUuid('id')->middleware('throttle:3,1,smtp-test:')->name('tools.smtp-provision.send-test');
     Route::get('/tools/smtp-provision/{id}', [\App\Http\Controllers\SmtpProvisionController::class, 'status'])->whereUuid('id')->name('tools.smtp-provision.status');
     Route::post('/tools/smtp-provision/{id}/password', [\App\Http\Controllers\SmtpProvisionController::class, 'password'])->whereUuid('id')->name('tools.smtp-provision.password');
     Route::post('/tools/smtp-analysis', [\App\Http\Controllers\SmtpAnalysisController::class, 'analyze'])->middleware('throttle:6,1,smtp-analysis:')->name('tools.smtp-analysis.analyze');

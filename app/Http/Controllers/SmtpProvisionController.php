@@ -24,7 +24,8 @@ class SmtpProvisionController extends Controller
     public function plan(Request $request, SmtpProvisioner $server)
     {
         $this->authorizeUser($request);
-        $input = ['domain' => strtolower(trim((string) $request->input('domain'))), 'localPart' => strtolower(trim((string) $request->input('localPart', 'smtp')))];
+        $normalize = fn ($value) => is_string($value) ? strtolower(trim($value)) : $value;
+        $input = ['domain' => $normalize($request->input('domain')), 'localPart' => $normalize($request->input('localPart', 'smtp'))];
         $validator = Validator::make($input, [
             'domain' => ['required', 'string', 'max:253', 'regex:/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/D'],
             'localPart' => ['required', 'string', 'regex:/^[a-z0-9][a-z0-9._+-]{0,63}$/D'],
@@ -34,7 +35,7 @@ class SmtpProvisionController extends Controller
             $plan = $server->call(['action' => 'plan'] + $input);
             if (($plan['status'] ?? '') !== 'ready' || !preg_match('/^[a-f0-9]{64}$/D', $plan['fingerprint'] ?? '') || !is_array($plan['actions'] ?? null) || array_diff($plan['actions'], ['domain', 'mailbox', 'dkim'])) throw new \RuntimeException('Piano non valido.');
             $payload = $input + ['id' => (string) Str::uuid(), 'user' => (string) $request->user()->id, 'expires' => time() + 300, 'fingerprint' => $plan['fingerprint'], 'actions' => $plan['actions']];
-            return $this->json($input + ['actions' => $plan['actions'], 'token' => Crypt::encryptString(json_encode($payload))]);
+            return $this->json($input + ['actions' => $plan['actions'], 'expiresAt' => date(DATE_ATOM, $payload['expires']), 'token' => Crypt::encryptString(json_encode($payload))]);
         } catch (\Throwable $e) {
             return $this->json(['message' => $e->getMessage()], 409);
         }
@@ -45,8 +46,10 @@ class SmtpProvisionController extends Controller
         $this->authorizeUser($request);
         try { $plan = json_decode(Crypt::decryptString((string) $request->input('token')), true); }
         catch (\Throwable) { return $this->json(['message' => 'Conferma non valida. Ripetere la verifica.'], 422); }
-        if (($plan['user'] ?? '') !== (string) $request->user()->id || ($plan['expires'] ?? 0) < time() || $request->input('confirmation') !== $plan['domain'] || $request->input('acknowledged') !== true || empty($plan['actions'])) {
-            return $this->json(['message' => 'Confermare il dominio e le operazioni, oppure ripetere la verifica scaduta.'], 422);
+        if (($plan['user'] ?? '') !== (string) $request->user()->id) return $this->json(['message' => 'Conferma non valida per questo account.'], 422);
+        if (($plan['expires'] ?? 0) < time()) return $this->json(['code' => 'plan_expired', 'message' => 'Piano scaduto dopo 5 minuti. Aggiorna il piano e conferma di nuovo. Nessuna creazione avviata.'], 422);
+        if ($request->input('confirmation') !== $plan['domain'] || $request->input('acknowledged') !== true || empty($plan['actions'])) {
+            return $this->json(['message' => 'Scrivi il dominio esatto e spunta la conferma delle operazioni.'], 422);
         }
         // The unique operation ID is reserved before SSH. A retry never launches provisioning twice.
         $inserted = DB::table('smtp_provision_operations')->insertOrIgnore([
@@ -76,7 +79,7 @@ class SmtpProvisionController extends Controller
     {
         $operation = DB::table('smtp_provision_operations')->where('id', $id)->where('user_id', (string) $request->user()->id)->first();
         abort_unless($operation, 404);
-        return ['id' => $id, 'domain' => $operation->domain, 'mailbox' => $operation->local_part.'@'.$operation->domain, 'status' => $operation->status, 'result' => json_decode($operation->result ?? '{}', true)];
+        return ['id' => $id, 'domain' => $operation->domain, 'localPart' => $operation->local_part, 'mailbox' => $operation->local_part.'@'.$operation->domain, 'status' => $operation->status, 'result' => json_decode($operation->result ?? '{}', true)];
     }
 
     public function status(Request $request, string $id, SmtpProvisioner $server)
@@ -101,6 +104,9 @@ class SmtpProvisionController extends Controller
     public function history(Request $request)
     {
         $this->authorizeUser($request);
-        return $this->json(['operations' => DB::table('smtp_provision_operations')->where('user_id', (string) $request->user()->id)->orderByDesc('created_at')->limit(20)->get(['id', 'domain', 'local_part', 'status', 'created_at'])]);
+        $page = max(1, (int) $request->query('page', 1));
+        $items = DB::table('smtp_provision_operations')->where('user_id', (string) $request->user()->id)->orderByDesc('created_at')->orderByDesc('id')->simplePaginate(20, ['id', 'domain', 'local_part', 'status', 'created_at'], 'page', $page);
+        $operations = array_map(function ($item) { $item->created_at = \Illuminate\Support\Carbon::parse($item->created_at)->toIso8601String(); return $item; }, $items->items());
+        return $this->json(['operations' => $operations, 'page' => $items->currentPage(), 'hasMore' => $items->hasMorePages()]);
     }
 }
