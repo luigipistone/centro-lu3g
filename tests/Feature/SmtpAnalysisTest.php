@@ -13,6 +13,25 @@ class SmtpAnalysisTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->mock(\App\Services\SmtpServerInventory::class)->shouldReceive('inspect')->andReturn(['state' => 'unconfigured'])->byDefault();
+    }
+
+    public function test_server_inventory_is_reported_and_selector_is_discovered(): void
+    {
+        $this->mock(\App\Services\SmtpServerInventory::class)->shouldReceive('inspect')->with('example.com', 'smtp')->once()->andReturn([
+            'state' => 'connected', 'database' => ['state' => 'checked', 'domainExists' => true, 'domainActive' => true, 'mailboxExists' => true, 'mailboxActive' => false],
+            'dkim' => ['state' => 'present', 'selector' => 'existing'],
+        ]);
+        Http::fake(['dns.google/*' => Http::response(['Status' => 0])]);
+        $result = app(SmtpAnalysis::class)->analyze('example.com', null);
+        $this->assertSame('existing', $result['selector']);
+        $this->assertSame('Presente, disattivato', $result['plan'][4]['state']);
+        Http::assertSent(fn ($r) => $r['name'] === 'existing._domainkey.example.com');
+    }
+
     public function test_only_superadmin_can_access_or_analyze(): void
     {
         Http::fake();

@@ -6,6 +6,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 
 const domain = ref('');
 const selector = ref('');
+const localPart = ref('smtp');
 const busy = ref(false);
 const result = ref(null);
 const error = ref('');
@@ -14,7 +15,7 @@ async function analyze() {
     if (busy.value) return;
     busy.value = true; error.value = ''; result.value = null;
     try {
-        const response = await window.axios.post(route('tools.smtp-analysis.analyze'), { domain: domain.value, selector: selector.value.trim() || null });
+        const response = await window.axios.post(route('tools.smtp-analysis.analyze'), { domain: domain.value, selector: selector.value.trim() || null, localPart: localPart.value.trim() });
         result.value = response.data;
     } catch (e) {
         error.value = Object.values(e.response?.data?.errors || {}).flat().join(' ') || (e.response?.status === 429 ? 'Troppe analisi ravvicinate. Riprova tra un minuto.' : 'Analisi non disponibile. Riprova.');
@@ -30,10 +31,11 @@ async function analyze() {
             <h2 class="mt-2 text-xl font-semibold text-gray-900">SMTP · Analisi</h2>
         </template>
         <main class="mx-auto max-w-[1600px] space-y-6 px-4 py-8 sm:px-6 lg:px-8">
-            <div class="flex items-center gap-2 text-sm text-gray-500"><ShieldCheck class="h-5 w-5 shrink-0" />Sola lettura · Server SMTP non collegato · Nessuna modifica applicata</div>
+            <div class="flex items-center gap-2 text-sm text-gray-500"><ShieldCheck class="h-5 w-5 shrink-0" />Sola lettura · Nessuna modifica applicata<span v-if="result"> · {{ result.server?.state === 'connected' ? 'Collegamento server riuscito' : 'Inventario server non disponibile' }}</span></div>
             <form class="flex flex-wrap items-end gap-4" @submit.prevent="analyze">
                 <label class="min-w-0 flex-1 basis-64 text-sm font-medium text-gray-700">Dominio<input v-model="domain" :disabled="busy" required maxlength="253" placeholder="esempio.it" class="form-control mt-2 w-full" autocapitalize="none" spellcheck="false" /></label>
                 <label class="min-w-0 flex-1 basis-64 text-sm font-medium text-gray-700">Selettore DKIM (facoltativo)<input v-model="selector" :disabled="busy" maxlength="63" class="form-control mt-2 w-full" autocapitalize="none" spellcheck="false" /></label>
+                <label class="min-w-0 flex-1 basis-48 text-sm font-medium text-gray-700">Casella (prima di @)<input v-model="localPart" :disabled="busy" required maxlength="64" class="form-control mt-2 w-full" autocapitalize="none" spellcheck="false" /></label>
                 <button class="btn btn-primary" :disabled="busy || !domain.trim()"><LoaderCircle v-if="busy" class="h-4 w-4 animate-spin" /><Search v-else class="h-4 w-4" />{{ busy ? 'Analisi in corso' : 'Analizza e simula' }}</button>
             </form>
             <p v-if="error" role="alert" class="text-sm text-red-600">{{ error }}</p>

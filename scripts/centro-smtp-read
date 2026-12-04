@@ -1,0 +1,4 @@
+#!/bin/sh
+# No arguments, no shell command from the caller. Request JSON is read from stdin.
+[ "$#" -eq 0 ] || exit 2
+exec /usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/timeout 15 /usr/bin/php /usr/local/lib/centro-smtp-read/inventory.php

@@ -30,8 +30,10 @@ class SmtpAnalysis
         }
     }
 
-    public function analyze(string $domain, ?string $selector): array
+    public function analyze(string $domain, ?string $selector, string $localPart = 'smtp'): array
     {
+        $server = app(SmtpServerInventory::class)->inspect($domain, $localPart);
+        $selector = $selector ?: ($server['dkim']['selector'] ?? null);
         $records = [];
         foreach (['NS', 'MX', 'A', 'TXT'] as $type) $records[$type] = $this->dns($domain, $type);
         $records['DMARC'] = $this->dns('_dmarc.'.$domain, 'TXT');
@@ -49,9 +51,15 @@ class SmtpAnalysis
         if ($records['DMARC']['state'] === 'missing') $add('DMARC', 'Proposta', 'Record assente. Proposta non applicata, da approvare dopo la verifica DNS.', 'v=DMARC1; p=none');
         else $add('DMARC', count($dmarc) === 1 ? 'Presente' : 'Da verificare', 'Nessuna modifica. Validazione completa della policy non effettuata.');
         $add('DKIM pubblico', $selector ? 'Da verificare' : 'Selettore richiesto', 'Un TXT pubblicato non dimostra una firma valida o la corrispondenza con la chiave del server.');
-        $add('Dominio e casella SMTP', 'Non verificati', 'Accesso al server non collegato. Esistenza sconosciuta: nessuna creazione proposta automaticamente.');
-        $add('DKIM sul server', 'Non verificato', 'Nessuna lettura di KeyTable o SigningTable. Le chiavi esistenti restano intatte.');
+        if (($server['database']['state'] ?? '') === 'checked') {
+            foreach (['domain' => 'Dominio sul server', 'mailbox' => 'Casella '.$localPart.'@'.$domain] as $key => $label) {
+                $exists = $server['database'][$key.'Exists'];
+                $add($label, $exists ? ($server['database'][$key.'Active'] ? 'Presente e attivo' : 'Presente, disattivato') : 'Assente', $exists ? 'Dati esistenti conservati. Nessuna modifica o reset password.' : 'Assenza rilevata in lettura. Nessuna creazione eseguita.');
+            }
+        } else $add('Dominio e casella SMTP', 'Non verificati', 'Inventario non disponibile. Esistenza sconosciuta: nessuna creazione proposta.');
+        $dkimState = $server['dkim']['state'] ?? 'error';
+        $add('DKIM sul server', ['present' => 'Presente', 'missing' => 'Assente', 'conflict' => 'Conflitto', 'error' => 'Non verificato'][$dkimState], $dkimState === 'present' ? 'Associazioni coerenti e file privato presente. Contenuto della chiave privata non letto; firma non testata.' : 'Nessuna generazione, modifica o attivazione di chiavi.');
         $add('TLS e consegna', 'Non verificati', 'Nessuna connessione SMTP, autenticazione o email di prova effettuata.');
-        return ['domain' => $domain, 'selector' => $selector, 'checkedAt' => now()->toIso8601String(), 'records' => $records, 'plan' => $plan];
+        return ['domain' => $domain, 'selector' => $selector, 'server' => $server, 'checkedAt' => now()->toIso8601String(), 'records' => $records, 'plan' => $plan];
     }
 }
