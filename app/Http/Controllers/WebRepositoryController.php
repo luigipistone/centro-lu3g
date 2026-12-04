@@ -21,6 +21,7 @@ class WebRepositoryController extends Controller
     {
         return Inertia::render('Centro/ToolsIndex', [
             'showWebRepositories' => $this->canView($request),
+            'showSmtpAnalysis' => DB::table('user_roles')->where('user_id', $request->user()->id)->where('role', 'superadmin')->exists(),
             'showTestingSites' => app(\App\Services\TestingSiteAccess::class)->allowed($request->user()),
         ]);
     }

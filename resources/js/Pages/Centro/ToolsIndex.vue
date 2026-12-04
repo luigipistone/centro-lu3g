@@ -3,7 +3,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import { Head, Link } from '@inertiajs/vue3';
 import { ArrowRight, FileImage, FileText, Files, Film, GitBranch, ImageMinus, Images, Link2, Palette, QrCode, Scissors, Send, Tags, TextCursorInput, Type } from '@lucide/vue';
 
-defineProps({ showWebRepositories: Boolean, showTestingSites: Boolean });
+defineProps({ showWebRepositories: Boolean, showTestingSites: Boolean, showSmtpAnalysis: Boolean });
 </script>
 
 <template>
@@ -18,6 +18,10 @@ defineProps({ showWebRepositories: Boolean, showTestingSites: Boolean });
         <div class="py-8">
             <div class="mx-auto max-w-[1600px] px-4 sm:px-6 lg:px-8">
                 <div class="grid items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    <Link v-if="showSmtpAnalysis" :href="route('tools.smtp-analysis')" class="surface group order-1 flex min-h-[166px] flex-col justify-between p-5">
+                        <Send class="h-6 w-6 text-[hsl(var(--primary-app))]" />
+                        <span><span class="tool-card-title block text-base font-semibold text-gray-900">SMTP · Analisi</span><span class="mt-1 block text-sm text-gray-500">DNS e piano di configurazione in sola lettura.</span></span>
+                    </Link>
                     <Link v-if="showWebRepositories" :href="route('tools.web-repositories')" class="web-repositories-card surface group flex min-h-[166px] flex-col justify-between p-5 transition hover:-translate-y-0.5 hover:shadow-[0_18px_45px_rgba(12,83,110,0.22)]">
                         <span class="tool-card-icon flex h-11 w-11 items-center justify-center rounded-[var(--radius-sm)] bg-white/20 text-white"><GitBranch class="h-6 w-6" :stroke-width="1.7" /></span>
                         <span class="flex items-end justify-between gap-3"><span class="min-w-0"><span class="tool-card-title block text-base font-semibold text-white">Repository Web</span><span class="mt-1 block text-sm text-white/85">Progetti GitHub del team Web.</span></span><ArrowRight class="h-4 w-4 shrink-0 text-white/80 transition group-hover:translate-x-0.5 group-hover:text-white" :stroke-width="1.7" /></span>
