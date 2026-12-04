@@ -20,7 +20,7 @@ defineProps({ showWebRepositories: Boolean, showTestingSites: Boolean, showSmtpA
                 <div class="grid items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-4">
                     <Link v-if="showSmtpAnalysis" :href="route('tools.smtp-analysis')" class="surface group order-1 flex min-h-[166px] flex-col justify-between p-5">
                         <Send class="h-6 w-6 text-[hsl(var(--primary-app))]" />
-                        <span><span class="tool-card-title block text-base font-semibold text-gray-900">SMTP · Analisi</span><span class="mt-1 block text-sm text-gray-500">DNS e piano di configurazione in sola lettura.</span></span>
+                        <span><span class="tool-card-title block text-base font-semibold text-gray-900">SMTP</span><span class="mt-1 block text-sm text-gray-500">Analisi DNS e creazione guidata di dominio, casella e DKIM.</span></span>
                     </Link>
                     <Link v-if="showWebRepositories" :href="route('tools.web-repositories')" class="web-repositories-card surface group flex min-h-[166px] flex-col justify-between p-5 transition hover:-translate-y-0.5 hover:shadow-[0_18px_45px_rgba(12,83,110,0.22)]">
                         <span class="tool-card-icon flex h-11 w-11 items-center justify-center rounded-[var(--radius-sm)] bg-white/20 text-white"><GitBranch class="h-6 w-6" :stroke-width="1.7" /></span>

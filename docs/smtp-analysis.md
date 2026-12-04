@@ -1,5 +1,8 @@
 # SMTP analysis: read-only phase
 
+The analysis endpoints remain read-only. Optional confirmed creation now has a
+separate access identity and endpoints; see [SMTP provisioning](smtp-provisioning.md).
+
 Routes: GET and POST `/tools/smtp-analysis`. Both require the superadmin role;
 the tool is hidden from other roles. POST is limited to six analyses per minute.
 

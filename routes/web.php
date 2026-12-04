@@ -88,6 +88,11 @@ Route::middleware('auth')->group(function () {
     Route::post('/clients/import', [CentroPageController::class, 'importClientCsv'])->name('clients.import.store');
     Route::get('/tools', [WebRepositoryController::class, 'tools'])->name('tools.index');
     Route::get('/tools/smtp-analysis', [\App\Http\Controllers\SmtpAnalysisController::class, 'index'])->name('tools.smtp-analysis');
+    Route::post('/tools/smtp-provision/plan', [\App\Http\Controllers\SmtpProvisionController::class, 'plan'])->middleware('throttle:6,1,smtp-plan:')->name('tools.smtp-provision.plan');
+    Route::post('/tools/smtp-provision', [\App\Http\Controllers\SmtpProvisionController::class, 'create'])->middleware('throttle:3,1,smtp-create:')->name('tools.smtp-provision.create');
+    Route::get('/tools/smtp-provision', [\App\Http\Controllers\SmtpProvisionController::class, 'history'])->name('tools.smtp-provision.history');
+    Route::get('/tools/smtp-provision/{id}', [\App\Http\Controllers\SmtpProvisionController::class, 'status'])->whereUuid('id')->name('tools.smtp-provision.status');
+    Route::post('/tools/smtp-provision/{id}/password', [\App\Http\Controllers\SmtpProvisionController::class, 'password'])->whereUuid('id')->name('tools.smtp-provision.password');
     Route::post('/tools/smtp-analysis', [\App\Http\Controllers\SmtpAnalysisController::class, 'analyze'])->middleware('throttle:6,1,smtp-analysis:')->name('tools.smtp-analysis.analyze');
     Route::get('/tools/testing-sites', [\App\Http\Controllers\TestingSiteController::class, 'index'])->middleware('throttle:6,1,testing-sites-scan:')->name('tools.testing-sites');
     Route::get('/tools/testing-sites/status', [\App\Http\Controllers\TestingSiteController::class, 'status'])->name('tools.testing-sites.status');
