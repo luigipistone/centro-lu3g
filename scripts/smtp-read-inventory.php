@@ -9,7 +9,7 @@ function smtpReadConfig(array $paths): array
     foreach ($paths as $path) {
         $source = file_get_contents($path);
         if ($source === false) throw new RuntimeException('config');
-        $tokens = array_values(array_filter(token_get_all($source), fn ($t) => !is_array($t) || !in_array($t[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)));
+        $tokens = array_values(array_filter(token_get_all($source), function ($t) { return !is_array($t) || !in_array($t[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true); }));
         $literal = function ($token): string {
             if (!is_array($token) || $token[0] !== T_CONSTANT_ENCAPSED_STRING) throw new RuntimeException('literal');
             $raw = $token[1];
@@ -22,7 +22,7 @@ function smtpReadConfig(array $paths): array
         };
         foreach ($tokens as $i => $token) {
             if (!is_array($token) || $token[0] !== T_VARIABLE || $token[1] !== '$CONF' || ($tokens[$i + 1] ?? null) !== '[') continue;
-            try { $key = $literal($tokens[$i + 2] ?? null); } catch (Throwable) { continue; }
+            try { $key = $literal($tokens[$i + 2] ?? null); } catch (Throwable $exception) { continue; }
             if (!in_array($key, $wanted, true)) continue;
             if (($tokens[$i + 3] ?? null) !== ']' || ($tokens[$i + 4] ?? null) !== '=') continue;
             if (($tokens[$i + 6] ?? null) !== ';') throw new RuntimeException('dynamic config');
@@ -46,9 +46,9 @@ function smtpReadDkim(string $domain, string $base = '/etc/opendkim'): array
         }
         return $rows;
     };
-    $signing = array_values(array_filter($read($base.'/SigningTable'), fn ($r) => in_array($r[0], [$domain, '*@'.$domain], true)));
+    $signing = array_values(array_filter($read($base.'/SigningTable'), function ($r) use ($domain) { return in_array($r[0], [$domain, '*@'.$domain], true); }));
     $keys = $read($base.'/KeyTable');
-    $domainKeys = array_values(array_filter($keys, fn ($r) => str_starts_with($r[1] ?? '', $domain.':')));
+    $domainKeys = array_values(array_filter($keys, function ($r) use ($domain) { return strpos($r[1] ?? '', $domain.':') === 0; }));
     if (!$signing && !$domainKeys) return ['state' => 'missing'];
     if (count($signing) !== 1 || count($domainKeys) !== 1 || ($signing[0][1] ?? '') !== $domainKeys[0][0]) return ['state' => 'conflict'];
     $parts = explode(':', $domainKeys[0][1], 3);
@@ -92,8 +92,8 @@ function smtpReadRun(): void
             $result['database'] = ['state' => 'checked', 'domainExists' => count($domains) === 1, 'domainActive' => $domains ? (bool) $domains[0] : null,
                 'mailboxExists' => count($mailboxes) === 1, 'mailboxActive' => $mailboxes ? (bool) $mailboxes[0] : null];
         } finally { $pdo->rollBack(); }
-    } catch (Throwable) { /* Fail closed, never expose connection errors or credentials. */ }
-    try { $result['dkim'] = smtpReadDkim($domain); } catch (Throwable) { }
+    } catch (Throwable $exception) { /* Fail closed, never expose connection errors or credentials. */ }
+    try { $result['dkim'] = smtpReadDkim($domain); } catch (Throwable $exception) { }
     echo json_encode($result, JSON_UNESCAPED_SLASHES)."\n";
 }
 
