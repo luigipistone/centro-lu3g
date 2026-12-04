@@ -2,7 +2,6 @@ import importlib.util
 import json
 from pathlib import Path
 import tempfile
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -60,8 +59,10 @@ class ProvisionTests(unittest.TestCase):
                 (directory / (selector + '.txt')).write_text('"v=DKIM1; p=test"')
             return ''
         receipt = {'id': self.request['id']}
-        with patch.object(p, 'run', side_effect=fake_run), patch.object(p.pwd, 'getpwnam', return_value=SimpleNamespace(pw_uid=0, pw_gid=0)), patch.object(p.os, 'chown'):
+        with patch.object(p, 'run', side_effect=fake_run), patch.object(p, 'dkim_identity', return_value=(0, 0)), patch.object(p.os, 'chown') as chown:
             p.new_dkim('example.com', receipt, lambda: None)
+            self.assertEqual(chown.call_count, 3)
+            self.assertTrue(all(call.args[1:] == (0, 0) for call in chown.call_args_list))
         for name in ('KeyTable', 'SigningTable'):
             self.assertTrue((p.BASE / name).read_text().startswith('existing unchanged\n'))
             self.assertEqual((p.BASE / name).read_text().count('example.com'), 3 if name == 'KeyTable' else 2)
@@ -72,6 +73,11 @@ class ProvisionTests(unittest.TestCase):
         state = {k: {'exists': k == 'domain', 'active': False} for k in ('domain', 'mailbox', 'alias', 'aliasDomain')}
         with patch.object(p, 'account', return_value={'state': state}), patch.object(p, 'run', return_value=json.dumps({'dkim': {'state': 'missing'}})):
             with self.assertRaisesRegex(RuntimeError, 'inactive_resource'): p.current_plan(self.request)
+
+    def test_identity_uses_effective_daemon_uid_not_account_name(self):
+        self.assertEqual(p.parse_dkim_identity('Name:\topendkim\nUid:\t0 0 0 0\nGid:\t0 0 0 0\n'), (0, 0))
+        self.assertEqual(p.parse_dkim_identity('Name:\topendkim\nUid:\t0 110 110 110\nGid:\t0 115 115 115\n'), (110, 115))
+        with self.assertRaises(RuntimeError): p.parse_dkim_identity('Name:\tother\nUid:\t0 0\nGid:\t0 0\n')
 
 
 if __name__ == '__main__': unittest.main()

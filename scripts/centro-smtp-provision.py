@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import pwd
 import re
 import secrets
 import subprocess
@@ -101,7 +100,23 @@ def save(path, data):
     finally: os.close(fd)
 
 
+def dkim_identity():
+    pid = run(['/bin/systemctl', 'show', 'opendkim', '-p', 'MainPID', '--value']).strip()
+    if not pid.isdigit() or int(pid) <= 1:
+        raise RuntimeError('dkim_identity_unavailable')
+    status = Path('/proc') / pid / 'status'
+    return parse_dkim_identity(status.read_text())
+
+
+def parse_dkim_identity(status):
+    fields = dict(line.split(':', 1) for line in status.splitlines() if ':' in line)
+    if fields.get('Name', '').strip() != 'opendkim':
+        raise RuntimeError('unexpected_dkim_process')
+    return int(fields['Uid'].split()[1]), int(fields['Gid'].split()[1])
+
+
 def new_dkim(domain, receipt, persist):
+    uid, gid = dkim_identity()
     keydir = BASE / 'keys' / domain
     if os.path.lexists(keydir):
         raise RuntimeError('existing_key_directory')
@@ -114,14 +129,13 @@ def new_dkim(domain, receipt, persist):
     os.mkdir(keydir, 0o750)  # Exclusive: never use exist_ok or overwrite an existing directory.
     receipt['dkimDirectoryCreated'] = True; persist()
     run(['/usr/sbin/opendkim-genkey', '-b', '2048', '-r', '-d', domain, '-s', selector, '-D', str(keydir)])
-    user = pwd.getpwnam('opendkim')
-    os.chown(keydir, user.pw_uid, user.pw_gid)
+    os.chown(keydir, uid, gid)
     for suffix in ('private', 'txt'):
         path = keydir / (selector + '.' + suffix)
         if path.is_symlink() or not path.is_file():
             raise RuntimeError('key_generation_failed')
         os.chmod(path, 0o600 if suffix == 'private' else 0o644)
-        os.chown(path, user.pw_uid, user.pw_gid)
+        os.chown(path, uid, gid)
     keyname = selector + '._domainkey.' + domain
     additions = {'KeyTable': keyname + ' ' + domain + ':' + selector + ':' + str(keydir / (selector + '.private')),
                  'SigningTable': domain + ' ' + keyname}
