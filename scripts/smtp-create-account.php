@@ -24,7 +24,8 @@ try {
         if (count($values) > 1) throw new RuntimeException('duplicate');
         $state[$kind] = ['exists' => count($values) === 1, 'active' => $values ? (bool) $values[0] : null];
     }
-    $pdo->rollBack();
+    // PHP 7.2 PDO may not track a transaction started with raw SQL.
+    $pdo->exec('ROLLBACK');
     if ($input['action'] === 'inspect') {
         $output = ['ok' => true, 'state' => $state];
     } else {
