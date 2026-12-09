@@ -5,6 +5,7 @@ import '../css/easter-studio.css';
 import '../css/summer-studio.css';
 import '../css/content-links.css';
 import './bootstrap';
+import { registerAssetRecovery } from './utils/assetRecovery';
 import { descriptionLinks } from './utils/descriptionLinks';
 
 import { createInertiaApp } from '@inertiajs/vue3';
@@ -15,6 +16,8 @@ import { ZiggyVue } from '../../vendor/tightenco/ziggy';
 import { ensureCentroPushSubscription, registerCentroServiceWorker, requestCentroBrowserPermission } from './utils/browserNotifications';
 
 const appName = import.meta.env.VITE_APP_NAME || 'Il Centro';
+
+registerAssetRecovery();
 
 window.route = route;
 
