@@ -6,6 +6,7 @@ use App\Services\RolePermissionService;
 use App\Services\SectionAvailabilityService;
 use App\Services\EventThemeService;
 use App\Services\NotificationDestination;
+use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -26,6 +27,14 @@ class HandleInertiaRequests extends Middleware
     public function version(Request $request): ?string
     {
         return parent::version($request);
+    }
+
+    public function handle(Request $request, Closure $next)
+    {
+        $response = parent::handle($request, $next);
+        $response->headers->set('Cache-Control', 'no-store, private');
+
+        return $response;
     }
 
     /**

@@ -1,7 +1,7 @@
 // A tab opened before deployment may still request an older page module.
 // Retry a full navigation once; persistent/network errors must not cause a loop.
 export function registerAssetRecovery(browser = window) {
-    browser.addEventListener('vite:preloadError', (event) => {
+    const recover = (event) => {
         const key = 'centro:asset-recovery';
         const now = Date.now();
         try {
@@ -14,5 +14,9 @@ export function registerAssetRecovery(browser = window) {
         }
         event.preventDefault();
         browser.location.reload();
+    };
+    browser.addEventListener('vite:preloadError', recover);
+    browser.addEventListener('unhandledrejection', event => {
+        if (/^Page not found: \.\/Pages\//.test(event.reason?.message || '')) recover(event);
     });
 }
