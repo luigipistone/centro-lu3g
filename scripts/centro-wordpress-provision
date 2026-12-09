@@ -160,7 +160,8 @@ fi
 progress 10 database "Database vuoto selezionato e riservato"
 
 if [[ ! -f "${DESTINATION}/wp-load.php" ]]; then
-    wpcli core download --locale=it_IT --force
+    # Localized release archives can lag behind the current stable core.
+    wpcli core download --locale=en_US --force
 fi
 progress 18 download "Ultima versione stabile di WordPress scaricata"
 
@@ -189,6 +190,11 @@ if ! wpcli core is-installed >/dev/null 2>&1; then
 fi
 progress 34 installation "WordPress installato"
 
+if ! wpcli language core install it_IT --activate; then
+    fail "WordPress installato; traduzione italiana non disponibile. Riprendere la procedura per ritentare senza ricreare il database."
+fi
+progress 38 language "Lingua italiana installata e attivata"
+
 state_write "$CREDENTIALS_FILE" \
     "URL: $SITE_URL" \
     "Nome utente: $ADMIN_USERNAME" \
@@ -209,6 +215,11 @@ progress 50 theme "Tema Hello Elementor installato"
 
 wpcli plugin install elementor cleantalk-spam-protect insert-headers-and-footers duplicate-post --activate --force
 progress 60 free_plugins "Plugin gratuiti installati"
+
+readonly LU3G_HUB_PACKAGE="https://github.com/lu3gofficial/lu3g-hub/releases/latest/download/lu3g-hub.zip"
+wpcli plugin install "$LU3G_HUB_PACKAGE" --activate --force
+wpcli plugin is-active lu3g-hub
+progress 64 lu3g_hub "LU3G Hub installato e attivato"
 
 readonly ELEMENTOR_PACKAGE="${PACKAGE_PATH}/elementor-pro-4.2.0.zip"
 readonly DYNAMIC_PACKAGE="${PACKAGE_PATH}/dynamic-content-for-elementor_3.4.11.zip"
