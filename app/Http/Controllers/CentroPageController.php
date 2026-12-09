@@ -966,7 +966,7 @@ class CentroPageController extends Controller
             'auditAreas' => $section === 'settings' && Schema::hasTable('audit_logs')
                 ? DB::table('audit_logs')->whereNotNull('area')->distinct()->orderBy('area')->pluck('area') : [],
             'auditLogs' => $section === 'settings' && Schema::hasTable('audit_logs')
-                ? $this->filteredAuditLogsQuery($this->auditFilters($request))->latest('created_at')->limit(50)->get()
+                ? $this->filteredAuditLogsQuery($this->auditFilters($request))->latest('created_at')->limit(50)->get()->map(fn ($row) => $this->withAuditRequestUserName($row))
                 : [],
             'archiveRequests' => $section === 'users' && Schema::hasTable('account_archive_requests')
                 ? DB::table('account_archive_requests')
@@ -3766,9 +3766,10 @@ class CentroPageController extends Controller
 
         return response()->streamDownload(function () use ($payload) {
             $handle = fopen('php://output', 'wb');
-            fputcsv($handle, ['ID evento', 'Data', 'Utente', 'Ruolo', 'Permessi usati', 'Azione', 'Area', 'Rotta', 'Risorsa', 'Richiesta collegata', 'Approvato da', 'Motivazione', 'Stato precedente', 'Stato successivo', 'Esito', 'Tipo errore', 'IP']);
+            fputcsv($handle, ['ID evento', 'Data', 'Utente', 'Ruolo', 'Permessi usati', 'Azione', 'Area', 'Rotta', 'Risorsa', 'Richiesta collegata', 'Nome richiedente', 'Approvato da', 'Motivazione', 'Stato precedente', 'Stato successivo', 'Esito', 'Tipo errore', 'IP']);
             foreach ($this->filteredAuditLogsQuery($payload)->oldest('created_at')->cursor() as $row) {
-                $values = [$row->id, $row->created_at, $row->user_name, $row->user_role, implode(', ', json_decode($row->permissions_used ?: '[]', true) ?: []), $row->action, $row->area, $row->route_name, $row->subject_id, $row->related_request_id, $row->reviewed_by, $row->reason, $row->state_before, $row->state_after, $row->status_code, $row->failure_type, $row->ip_address];
+                $row = $this->withAuditRequestUserName($row);
+                $values = [$row->id, $row->created_at, $row->user_name, $row->user_role, implode(', ', json_decode($row->permissions_used ?: '[]', true) ?: []), $row->action, $row->area, $row->route_name, $row->subject_id, $row->related_request_id, $row->request_user_name, $row->reviewed_by, $row->reason, $row->state_before, $row->state_after, $row->status_code, $row->failure_type, $row->ip_address];
                 fputcsv($handle, array_map(fn ($value) => is_string($value) && preg_match('/^[=+@\-\t\r]/', $value) ? "'".$value : $value, $values));
             }
             fclose($handle);
@@ -5656,6 +5657,20 @@ class CentroPageController extends Controller
             'contract_update' => $permissions->allows($role, 'users.profile.contract.update'),
             'security_update' => $permissions->allows($role, 'users.profile.security.update'),
         ];
+    }
+
+    private function withAuditRequestUserName($row)
+    {
+        $metadata = json_decode($row->metadata ?: '{}', true) ?: [];
+        $row->request_user_name = $metadata['request_user_name'] ?? null;
+        if (! $row->request_user_name && Str::startsWith((string) $row->route_name, ['absences.', 'profile.absences.'])) {
+            $row->request_user_name = DB::table('absence_requests')
+                ->join('users', 'users.id', '=', 'absence_requests.user_id')
+                ->where('absence_requests.id', $row->related_request_id ?: $row->subject_id)
+                ->value('users.name');
+        }
+
+        return $row;
     }
 
     private function readableAuditLogsQuery()

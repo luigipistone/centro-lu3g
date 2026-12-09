@@ -765,8 +765,9 @@ function setRolePermission(role, permission, allowed) {
 const auditAreaLabels = {
     clients: 'Clienti',
     projects: 'Progetti',
-    tasks: 'Task',
+    tasks: 'Attività',
     absences: 'Assenze',
+    attendance: 'Presenze',
     documents: 'Documenti',
     'document-messages': 'Messaggi',
     'document-groups': 'Gruppi documenti',
@@ -782,7 +783,7 @@ const auditAreaLabels = {
 
 function auditAreaLabel(log) {
     const routeRoot = String(log.route_name || '').split('.')[0];
-    if (routeRoot.startsWith('updates-')) return 'Aggiornamenti';
+    if (routeRoot.startsWith('updates-') || String(log.area || '').startsWith('updates-')) return 'Aggiornamenti';
     return auditAreaLabels[routeRoot] || auditAreaLabels[log.area] || 'Sistema';
 }
 
@@ -6670,7 +6671,7 @@ function calendarDayStyle(sectionMonth, cell) {
                         <div class="flex flex-wrap items-end gap-2">
                             <div><label class="mb-1 block text-xs font-semibold text-gray-500">Dal</label><AppDateInput v-model="auditFrom" /></div>
                             <div><label class="mb-1 block text-xs font-semibold text-gray-500">Al</label><AppDateInput v-model="auditTo" /></div>
-                            <div class="min-w-40"><label class="mb-1 block text-xs font-semibold text-gray-500">Area</label><AppSelect v-model="auditArea" :options="[{ value: '', label: 'Tutte' }, ...(auditAreas || []).map((area) => ({ value: area, label: area }))]" /></div>
+                            <div class="min-w-40"><label class="mb-1 block text-xs font-semibold text-gray-500">Area</label><AppSelect v-model="auditArea" :options="[{ value: '', label: 'Tutte' }, ...(auditAreas || []).map((area) => ({ value: area, label: auditAreaLabel({ area }) }))]" /></div>
                             <div class="min-w-44"><label class="mb-1 block text-xs font-semibold text-gray-500">Utente</label><AppSelect v-model="auditUser" :options="[{ value: '', label: 'Tutti' }, ...(users || []).map((user) => ({ value: user.id, label: user.name }))]" searchable /></div>
                             <div class="min-w-36"><label class="mb-1 block text-xs font-semibold text-gray-500">Esito</label><AppSelect v-model="auditResult" :options="[{ value: '', label: 'Tutti' }, { value: 'success', label: 'Riuscite' }, { value: 'error', label: 'Errori e negate' }]" /></div>
                             <button type="button" class="btn btn-outline" @click="applyAuditFilters">Filtra</button>
@@ -6691,7 +6692,7 @@ function calendarDayStyle(sectionMonth, cell) {
                                         <details v-if="auditPermissions(log).length || auditChanges(log).length || log.related_request_id || log.reason || log.failure_type" class="mt-2 text-xs text-gray-600">
                                             <summary class="w-fit cursor-pointer font-semibold text-[hsl(var(--primary-app))]">Dettagli</summary>
                                             <p v-if="auditPermissions(log).length" class="mt-1">Permessi usati: {{ auditPermissions(log).join(', ') }}</p>
-                                            <p v-if="log.related_request_id" class="mt-1">Richiesta: <span class="font-mono">{{ log.related_request_id }}</span></p>
+                                            <p v-if="log.related_request_id" class="mt-1">Richiesta: <span class="font-mono">{{ log.related_request_id }}</span><span v-if="log.request_user_name"> · {{ log.request_user_name }}</span></p>
                                             <p v-if="log.reviewed_by" class="mt-1">Approvazione: {{ users?.find((user) => user.id === log.reviewed_by)?.name || log.reviewed_by }}</p>
                                             <p v-if="log.reason" class="mt-1">Motivazione: {{ log.reason }}</p>
                                             <p v-if="log.failure_type" class="mt-1">Errore: {{ log.failure_type }}</p>

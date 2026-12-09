@@ -21,6 +21,11 @@ class AuditUserActions
         $audit = $actor && $this->shouldAudit($request, $name) && Schema::hasTable('audit_logs');
         $snapshot = $audit ? app(AuditStateSnapshot::class) : null;
         $before = $snapshot?->capture($request);
+        if ($audit && Str::startsWith((string) $name, ['absences.', 'profile.absences.'])) {
+            $request->attributes->set('audit_request_user_name', DB::table('absence_requests')
+                ->join('users', 'users.id', '=', 'absence_requests.user_id')
+                ->where('absence_requests.id', $request->route('id'))->value('users.name'));
+        }
         try {
             $response = $next($request);
         } catch (Throwable $error) {
@@ -60,6 +65,9 @@ class AuditUserActions
                 $stateAfter = $request->attributes->get('audit_state_after');
             }
             $metadata = ['path' => '/'.ltrim($request->path(), '/')];
+            if ($request->attributes->get('audit_request_user_name')) {
+                $metadata['request_user_name'] = $request->attributes->get('audit_request_user_name');
+            }
             if (Str::startsWith((string) $name, 'users.')) {
                 $metadata += array_filter([
                     'status' => $request->input('status'),
