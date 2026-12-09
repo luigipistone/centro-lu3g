@@ -20,7 +20,7 @@ const appName = import.meta.env.VITE_APP_NAME || 'Il Centro';
 registerAssetRecovery();
 
 // Release marker for checking deployment updates in an already open tab.
-document.documentElement.dataset.centroRelease = '2026-12-09-refresh-check';
+document.documentElement.dataset.centroRelease = '2026-12-09-refresh-check-2';
 
 window.route = route;
 
