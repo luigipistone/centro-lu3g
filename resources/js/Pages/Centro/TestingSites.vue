@@ -10,9 +10,12 @@ import axios from 'axios';
 const props = defineProps({ sites: Array, error: String, deletionReady: Boolean, operations: Array });
 const operations = ref(props.operations || []);
 const dismissedOperation = ref(null);
+const previousOperationIds = new Set((props.operations || [])
+    .filter(item => !['pending', 'running'].includes(item.status))
+    .map(item => item.id));
 const pollingError = ref(false);
 const activeOperations = computed(() => operations.value.filter(item => ['pending', 'running'].includes(item.status)));
-const visibleOperations = computed(() => activeOperations.value.length ? activeOperations.value : operations.value.slice(0, 1).filter(item => item.id !== dismissedOperation.value));
+const visibleOperations = computed(() => activeOperations.value.length ? activeOperations.value : operations.value.filter(item => !previousOperationIds.has(item.id)).slice(0, 1).filter(item => item.id !== dismissedOperation.value));
 const stateTitles = { pending: 'Richiesta in coda', running: 'Verifica e pulizia in corso', complete: 'Pulizia completata', failed: 'Operazione non eseguita', partial: 'Intervento manuale necessario' };
 watch(() => props.operations, value => { operations.value = value || []; });
 const target = ref(null);
