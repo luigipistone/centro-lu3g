@@ -67,7 +67,8 @@ class AiMonitoringController extends Controller
         }
         $data = $r->validate(['name' => 'required|string|max:120', 'modules' => 'required|array|min:1', 'modules.*' => ['distinct', Rule::in(MonitoringAccess::MODULES)],
             'clients' => 'sometimes|array|max:2000', 'clients.*' => 'uuid', 'projects' => 'sometimes|array|max:2000', 'projects.*' => 'uuid', 'clients_all' => 'sometimes|boolean', 'projects_all' => 'sometimes|boolean', 'team_all' => 'sometimes|boolean',
-            'expires_at' => 'required|date_format:Y-m-d|after_or_equal:today|before_or_equal:'.now()->addYear()->toDateString(),
+            'expiration_mode' => 'sometimes|required|in:dated,never',
+            'expires_at' => 'exclude_if:expiration_mode,never|required|date_format:Y-m-d|after_or_equal:today|before_or_equal:'.now()->addYear()->toDateString(),
             'password' => ($old ? 'nullable' : 'required').'|string|min:20|max:72|confirmed', 'current_password' => 'required|string']);
         abort_unless(Hash::check($data['current_password'], $r->user()->password), 403);
         if (! empty($data['password'])) {

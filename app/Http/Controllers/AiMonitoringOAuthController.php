@@ -112,7 +112,7 @@ class AiMonitoringOAuthController extends Controller
         [$p,$client,$scopes] = $auth;
         $owner = $r->user()?->id;
         abort_unless($owner && MonitoringAccess::role($owner), 403);
-        $connections = DB::table('ai_monitoring_connections')->where('owner_id', $owner)->whereNull('revoked_at')->where('expires_at', '>', now())->get(['id', 'name', 'scopes', 'policy', 'expires_at']);
+        $connections = DB::table('ai_monitoring_connections')->where('owner_id', $owner)->whereNull('revoked_at')->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))->get(['id', 'name', 'scopes', 'policy', 'expires_at']);
         $connections = $connections->filter(fn ($c) => ! array_diff($scopes, json_decode($c->scopes, true)));
         if ($r->isMethod('GET')) {
             $nonce = bin2hex(random_bytes(16));
@@ -141,7 +141,10 @@ class AiMonitoringOAuthController extends Controller
         // Opt-in belongs to this explicit, authenticated consent, not OAuth discovery
         // or a normal Centro session. It never extends the configured connection.
         $remember = in_array($r->request->get('remember_agent'), [true, 1, '1'], true);
-        $deadline = $remember ? $c->expires_at->timestamp : min(now()->addDays(30)->timestamp, $c->expires_at->timestamp);
+        $deadline = $remember ? $c->expires_at?->timestamp : now()->addDays(30)->timestamp;
+        if (!$remember && $c->expires_at !== null) {
+            $deadline = min($deadline, $c->expires_at->timestamp);
+        }
         $code = $this->access->issue($c, 'code', 5, $client->id, null, ['challenge' => $p['code_challenge'], 'redirect_uri' => $p['redirect_uri'], 'scopes' => $authorized, 'resource' => route('monitoring.ai.mcp'), 'deadline' => $deadline, 'remember_agent' => $remember]);
         $this->access->log($c, 'oauth', 'authorize', 200);
 
@@ -223,15 +226,21 @@ class AiMonitoringOAuthController extends Controller
             // Fixed family limit from original owner consent (30 days by default;
             // connection expiry when explicitly remembered). Never extend or promote
             // an existing grant using parameters at the token endpoint.
-            $deadline = min((int) ($context['deadline'] ?? min(now()->addDays(30)->timestamp, $c->expires_at->timestamp)), $c->expires_at->timestamp);
             $remember = ($context['remember_agent'] ?? false) === true;
-            $minutes = max(0, (int) floor(($deadline - now()->timestamp) / 60));
-            if ($minutes < 1) {
+            $deadline = array_key_exists('deadline', $context) ? $context['deadline'] : now()->addDays(30)->timestamp;
+            if ($deadline === null && !$remember) {
+                return $this->error('invalid_grant');
+            }
+            if ($c->expires_at !== null) {
+                $deadline = $deadline === null ? $c->expires_at->timestamp : min($deadline, $c->expires_at->timestamp);
+            }
+            $minutes = $deadline === null ? null : (int) floor(($deadline - now()->timestamp) / 60);
+            if ($minutes !== null && $minutes < 1) {
                 DB::table('ai_monitoring_grants')->where('family', $g->family)->delete();
 
                 return $this->error('invalid_grant');
             }
-            $accessMinutes = min(10, $minutes);
+            $accessMinutes = min(10, $minutes ?? 10);
             $access = $this->access->issue($c, 'access', $accessMinutes, $client, $g->family, ['scopes' => $scopes, 'resource' => $context['resource']]);
             $refresh = $this->access->issue($c, 'refresh', $minutes, $client, $g->family, ['scopes' => $scopes, 'deadline' => $deadline, 'resource' => $context['resource'], 'remember_agent' => $remember]);
             $this->access->log($c, 'oauth', $kind === 'code' ? 'token' : 'refresh', 200);

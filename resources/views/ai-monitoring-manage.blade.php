@@ -6,7 +6,7 @@
 @section('content')
 @php
     $moduleLabels = ['clients'=>'Clienti','projects'=>'Progetti','tasks'=>'Task','calendar'=>'Calendario','holidays'=>'Festività','availability'=>'Disponibilità','requests'=>'Richieste clienti','inventory'=>'Inventario','comments'=>'Commenti','notifications'=>'Notifiche','services'=>'Servizi','documents'=>'Documenti','airmail'=>'Airmail','video'=>'Conversioni video','smtp'=>'SMTP','smtp_tests'=>'Test SMTP','testing_sites'=>'Siti di test','ai_agency'=>'Agenzia AI','backups'=>'Backup','report_sync'=>'Sincronizzazione report','editorial'=>'Editoriale','licenses'=>'Licenze','password_summary'=>'Riepilogo password','wordpress'=>'WordPress','figma'=>'Figma'];
-    $active = $connections->filter(fn($c)=>!$c->revoked_at && \Carbon\Carbon::parse($c->expires_at)->isFuture())->count();
+    $active = $connections->filter(fn($c)=>!$c->revoked_at && (!$c->expires_at || \Carbon\Carbon::parse($c->expires_at)->isFuture()))->count();
 @endphp
 @if($errors->any())<div class="surface monitoring-card text-sm text-red-600" role="alert"><strong>Controlla i dati inseriti</strong><ul class="mt-2 list-disc pl-5">@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
 <div class="monitoring-grid mb-4">
@@ -23,15 +23,15 @@
 @foreach($rows as $row)
 @php
     $policy=$row?json_decode($row->policy,true):[]; $selected=$row?json_decode($row->scopes,true):[];
-    $status=$row?($row->revoked_at?'Revocata':(\Carbon\Carbon::parse($row->expires_at)->lte(now())?'Scaduta':'Attiva')):null;
+    $status=$row?($row->revoked_at?'Revocata':($row->expires_at !== null && \Carbon\Carbon::parse($row->expires_at)->lte(now())?'Scaduta':'Attiva')):null;
 @endphp
 <details class="surface monitoring-card monitoring-disclosure" @if(!$row) id="create-agent" open @endif>
-    <summary class="flex items-center gap-3"><span class="font-bold text-gray-950">{{ $row ? $row->name : 'Crea connessione' }}</span>@if($row)<span class="monitoring-pill">{{ $status }}</span>@endif</summary>
+    <summary class="flex items-center gap-3"><span class="font-bold text-gray-950">{{ $row ? $row->name : 'Crea connessione' }}</span>@if($row)<span class="monitoring-pill">{{ $status }}</span><span class="text-sm monitoring-muted">{{ $row->expires_at ? substr($row->expires_at, 0, 10) : 'Fino a revoca' }}</span>@endif</summary>
     @if($row)
     <div class="monitoring-grid mt-4 mb-4 text-sm">
         <div><div class="monitoring-muted text-xs">Proprietario</div><strong>{{ $owner }}</strong></div>
         <div><div class="monitoring-muted text-xs">Ultimo accesso</div><strong>{{ $row->last_access_at ?? 'Mai' }}</strong></div>
-        <div><div class="monitoring-muted text-xs">Scadenza</div><strong>{{ $row->expires_at }}</strong></div>
+        <div><div class="monitoring-muted text-xs">Scadenza</div><strong>{{ $row->expires_at ?? 'Fino a revoca' }}</strong></div>
     </div>
     <div class="monitoring-panel mb-4 text-sm"><div class="monitoring-muted mb-2 text-xs font-semibold">Moduli autorizzati</div><div class="flex flex-wrap gap-2">@foreach($selected as $scope)@php $key=explode(':',$scope)[1]??''; @endphp @if(isset($moduleLabels[$key]))<span class="monitoring-pill">{{ $moduleLabels[$key] }}</span>@endif @endforeach</div><p class="mt-3 monitoring-muted">Clienti: {{ ($policy['clients']['all']??false) ? 'Tutti autorizzati' : count($policy['clients']['ids']??[]) }} · Progetti: {{ ($policy['projects']['all']??false) ? 'Tutti autorizzati' : count($policy['projects']['ids']??[]) }}</p></div>
     <a class="btn btn-outline mb-4" href="{{ route('monitoring.ai.portal',$row->id) }}">Apri portale privato agente ↗</a>
@@ -40,7 +40,17 @@
     <form method="post" action="{{ $row?route('monitoring.ai.update',$row->id):route('monitoring.ai.create') }}" class="monitoring-stack mt-4">@csrf
         <div class="monitoring-grid">
             <label class="monitoring-label">Nome agente<input class="form-control" name="name" required maxlength="120" value="{{ $row->name ?? '' }}"></label>
-            <label class="monitoring-label">Scadenza<input class="form-control" type="date" name="expires_at" required value="{{ $row ? substr($row->expires_at,0,10) : now()->addMonth()->toDateString() }}"></label>
+            <fieldset class="monitoring-panel" data-monitoring-expiration>
+                <legend class="text-sm font-semibold">Scadenza connessione</legend>
+                @php $withoutExpiry = $row !== null && $row->expires_at === null; @endphp
+                <label class="monitoring-check"><input type="radio" name="expiration_mode" value="dated" @checked(!$withoutExpiry)> Scade il…</label>
+                @if(config('monitoring.ai.allow_no_expiration'))
+                <label class="monitoring-check mt-2"><input type="radio" name="expiration_mode" value="never" @checked($withoutExpiry)> Nessuna scadenza (fino a revoca)</label>
+                @elseif($withoutExpiry)
+                <label class="monitoring-check mt-2"><input type="radio" name="expiration_mode" value="never" checked> Mantieni la scadenza attuale (fino a revoca)</label>
+                @endif
+                <label class="monitoring-label mt-2">Data di scadenza<input class="form-control" type="date" name="expires_at" min="{{ now()->toDateString() }}" max="{{ now()->addYear()->toDateString() }}" value="{{ $row ? substr($row->expires_at ?? '', 0, 10) : now()->addMonth()->toDateString() }}"></label>
+            </fieldset>
         </div>
         <fieldset class="monitoring-panel"><legend class="font-semibold text-sm px-2">Moduli di lettura</legend><div class="monitoring-grid">@foreach($modules as $module)<label class="monitoring-check"><input type="checkbox" name="modules[]" value="{{ $module }}" @checked(in_array("monitoring:$module:read",$selected))> {{ $moduleLabels[$module]??$module }}</label>@endforeach</div></fieldset>
         <fieldset class="monitoring-panel"><legend class="font-semibold text-sm px-2">Ambiti espliciti</legend><p class="monitoring-muted mb-3 text-xs">Nessun cliente o progetto è concesso se non selezionato.</p>
@@ -62,4 +72,19 @@
 </details>
 @endforeach
 <section id="access-logs" class="surface monitoring-card"><div class="monitoring-row mb-4"><h2 class="text-lg font-bold text-gray-950">Registro accessi</h2><span class="monitoring-muted text-xs">Ultimi 100</span></div><div class="monitoring-table-wrap"><table class="monitoring-table"><thead><tr><th>Agente</th><th>Data</th><th>Canale</th><th>Operazione</th><th>Esito</th></tr></thead><tbody>@forelse($logs as $log)<tr><td>{{ $connections->firstWhere('id',$log->connection_id)?->name }}</td><td>{{ $log->created_at }}</td><td>{{ $log->channel }}</td><td>{{ $log->operation }}</td><td><span class="monitoring-pill">{{ $log->status }}</span></td></tr>@empty<tr><td colspan="5" class="monitoring-muted">Nessun accesso registrato.</td></tr>@endforelse</tbody></table></div></section>
+@endsection
+
+@section('scripts')
+<script nonce="{{ $nonce }}">
+    document.querySelectorAll('[data-monitoring-expiration]').forEach(fieldset => {
+        const date = fieldset.querySelector('input[type=date]');
+        const update = () => {
+            const dated = fieldset.querySelector('input:checked').value === 'dated';
+            date.disabled = !dated;
+            date.required = dated;
+        };
+        fieldset.addEventListener('change', update);
+        update();
+    });
+</script>
 @endsection

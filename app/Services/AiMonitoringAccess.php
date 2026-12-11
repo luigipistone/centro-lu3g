@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class AiMonitoringAccess
 {
@@ -27,7 +28,7 @@ class AiMonitoringAccess
 
     public function effective(object $row): ?AiMonitoringContext
     {
-        if ($row->revoked_at || Carbon::parse($row->expires_at)->lte(now()) || ! MonitoringAccess::role($row->owner_id)) {
+        if ($row->revoked_at || ($row->expires_at !== null && Carbon::parse($row->expires_at)->lte(now())) || ! MonitoringAccess::role($row->owner_id)) {
             return null;
         }
         $owner = DB::table('ai_monitoring_owners')->where('owner_id', $row->owner_id)->first();
@@ -72,7 +73,7 @@ class AiMonitoringAccess
         }
         $scopes = ['monitoring:read'];
         $policy = array_fill_keys(['clients', 'projects', 'users'], ['all' => false, 'ids' => []]);
-        foreach (DB::table('ai_monitoring_connections')->where('owner_id', $owner)->whereNull('revoked_at')->where('expires_at', '>', now())->get(['scopes', 'policy']) as $agent) {
+        foreach (DB::table('ai_monitoring_connections')->where('owner_id', $owner)->whereNull('revoked_at')->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))->get(['scopes', 'policy']) as $agent) {
             $scopes = array_merge($scopes, json_decode($agent->scopes, true) ?: []);
             $granted = json_decode($agent->policy, true);
             foreach ($policy as $resource => &$entry) {
@@ -122,9 +123,21 @@ class AiMonitoringAccess
         $policy['users'] = ['all' => MonitoringAccess::role($owner) === 'superadmin' && ! empty($data['team_all']), 'ids' => [$owner]];
         $id = $old?->id ?? (string) Str::uuid();
         DB::transaction(function () use ($owner, $data, $old, $id, $policy) {
+            $current = null;
+            if ($old) {
+                $current = DB::table('ai_monitoring_connections')->where('id', $id)->where('owner_id', $owner)
+                    ->whereNull('revoked_at')->lockForUpdate()->first();
+                abort_if($current === null, 404);
+            }
+
+            $withoutExpiry = ($data['expiration_mode'] ?? 'dated') === 'never';
+            if ($withoutExpiry && ! config('monitoring.ai.allow_no_expiration') && ($current === null || $current->expires_at !== null)) {
+                throw ValidationException::withMessages(['expiration_mode' => 'La modalità senza scadenza è disattivata.']);
+            }
+
             DB::table('ai_monitoring_owners')->insertOrIgnore(['owner_id' => $owner, 'capture_id' => (string) Str::uuid()]);
             $values = ['name' => $data['name'], 'scopes' => json_encode(['monitoring:read', ...array_map(fn ($m) => "monitoring:$m:read", $data['modules'])]),
-                'policy' => json_encode($policy), 'version' => (string) Str::uuid(), 'expires_at' => Carbon::parse($data['expires_at'])->endOfDay(), 'updated_at' => now()];
+                'policy' => json_encode($policy), 'version' => (string) Str::uuid(), 'expires_at' => $withoutExpiry ? null : Carbon::parse($data['expires_at'])->endOfDay(), 'updated_at' => now()];
             if (! empty($data['password'])) {
                 $values['password_hash'] = Hash::make($data['password']);
             }
@@ -147,10 +160,17 @@ class AiMonitoringAccess
         });
     }
 
-    public function issue(AiMonitoringContext $c, string $kind, int $minutes, ?string $client = null, ?string $family = null, array $context = []): string
+    public function issue(AiMonitoringContext $c, string $kind, ?int $minutes, ?string $client = null, ?string $family = null, array $context = []): string
     {
+        if ($minutes === null && $kind !== 'refresh') {
+            throw new \InvalidArgumentException('Only a refresh grant can have no expiry.');
+        }
+        $expires = $minutes === null ? null : now()->addMinutes($minutes);
+        if ($c->expires_at !== null) {
+            $expires = $expires === null ? $c->expires_at : min($expires, $c->expires_at);
+        }
         $secret = bin2hex(random_bytes(32));
-        DB::table('ai_monitoring_grants')->insert(['digest' => hash('sha256', $secret), 'connection_id' => $c->id, 'client_id' => $client, 'family' => $family ?? (string) Str::uuid(), 'kind' => $kind, 'fingerprint' => $this->fingerprint($c), 'context' => json_encode($context), 'expires_at' => min(now()->addMinutes($minutes), $c->expires_at)]);
+        DB::table('ai_monitoring_grants')->insert(['digest' => hash('sha256', $secret), 'connection_id' => $c->id, 'client_id' => $client, 'family' => $family ?? (string) Str::uuid(), 'kind' => $kind, 'fingerprint' => $this->fingerprint($c), 'context' => json_encode($context), 'expires_at' => $expires]);
 
         return $secret;
     }
@@ -166,7 +186,7 @@ class AiMonitoringAccess
 
     public function grantContext(?object $grant): ?AiMonitoringContext
     {
-        if (! $grant || $grant->used_at || Carbon::parse($grant->expires_at)->lte(now())) {
+        if (! $grant || $grant->used_at || ($grant->expires_at === null && $grant->kind !== 'refresh') || ($grant->expires_at !== null && Carbon::parse($grant->expires_at)->lte(now()))) {
             return null;
         }
         $row = $this->connection($grant->connection_id);

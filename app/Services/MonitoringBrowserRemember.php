@@ -37,7 +37,7 @@ class MonitoringBrowserRemember
         return is_string($secret) && preg_match('/^[a-f0-9]{64}$/D', $secret) ? hash('sha256', $secret) : null;
     }
 
-    private function insert(string $kind, ApiConnection $c, string $fingerprint, string $family, Carbon $expires, array $context = []): string
+    private function insert(string $kind, ApiConnection $c, string $fingerprint, string $family, ?Carbon $expires, array $context = []): string
     {
         $secret = bin2hex(random_bytes(32));
         DB::table('ai_monitoring_grants')->insert(['digest'=>hash('sha256',$secret),'connection_id'=>$c->id,'client_id'=>null,
@@ -48,9 +48,10 @@ class MonitoringBrowserRemember
     private function pair(ApiConnection $c, string $fingerprint, bool $dotta, string $family): array
     {
         [$rememberKind,$shortKind] = $this->kinds($dotta);
-        $expires = Carbon::parse($c->expires_at);
+        $expires = $c->expires_at;
+        $shortExpires = now()->addMinutes(self::SHORT_MINUTES);
         $remember = $this->insert($rememberKind,$c,$fingerprint,$family,$expires);
-        $short = $this->insert($shortKind,$c,$fingerprint,$family,min(now()->addMinutes(self::SHORT_MINUTES),$expires),['last_seen'=>now()->timestamp]);
+        $short = $this->insert($shortKind,$c,$fingerprint,$family,$expires === null ? $shortExpires : min($shortExpires, $expires),['last_seen'=>now()->timestamp]);
         return [$remember,$short];
     }
 
@@ -58,7 +59,10 @@ class MonitoringBrowserRemember
     {
         [$rememberName,$shortName]=$this->cookies($dotta);
         $path=$this->path($r,$dotta,$c->id);
-        $minutes=max(1,(int)floor((Carbon::parse($c->expires_at)->timestamp-now()->timestamp)/60));
+        // Browsers cap persistent cookies. Renew this lifetime on each rotation.
+        $minutes = $c->expires_at === null
+            ? 365 * 24 * 60
+            : max(1, (int) floor(($c->expires_at->timestamp - now()->timestamp) / 60));
         Cookie::queue(cookie($rememberName,$pair[0],$minutes,$path,null,true,true,false,'strict'));
         Cookie::queue(cookie($shortName,$pair[1],min(self::SHORT_MINUTES,$minutes),$path,null,true,true,false,'strict'));
         // The current request uses the freshly rotated short credential, not the refresh secret.
@@ -83,7 +87,7 @@ class MonitoringBrowserRemember
             $g=DB::table('ai_monitoring_grants')->where('digest',$digest)->where('kind',$rememberKind)->where('connection_id',$connection)->lockForUpdate()->first();
             if (!$g) return null;
             $identity=$dotta ? app(MonitoringDottaAccess::class)->rememberIdentity() : $this->aiIdentity($connection);
-            if ($g->used_at || Carbon::parse($g->expires_at)->lte(now()) || !$identity || $identity[0]->id!==$connection || !hash_equals($g->fingerprint,$identity[1])) {
+            if ($g->used_at || ($g->expires_at !== null && Carbon::parse($g->expires_at)->lte(now())) || !$identity || $identity[0]->id!==$connection || !hash_equals($g->fingerprint,$identity[1])) {
                 DB::table('ai_monitoring_grants')->where('family',$g->family)->where('connection_id',$connection)->whereIn('kind',[$rememberKind,$shortKind])->delete();
                 return null;
             }
@@ -130,7 +134,7 @@ class MonitoringBrowserRemember
         $g=DB::table('ai_monitoring_grants')->where('digest',$digest)->where('kind','dotta_browser')->first();
         if(!$g)return null;
         $identity=app(MonitoringDottaAccess::class)->rememberIdentity();
-        if(!$identity||$identity[0]->id!==$g->connection_id||!hash_equals($g->fingerprint,$identity[1])||$g->used_at||Carbon::parse($g->expires_at)->lte(now()))abort(401);
+        if(!$identity||$identity[0]->id!==$g->connection_id||!hash_equals($g->fingerprint,$identity[1])||$g->used_at||$g->expires_at === null||Carbon::parse($g->expires_at)->lte(now()))abort(401);
         return [$identity[0],$identity[2]];
     }
 

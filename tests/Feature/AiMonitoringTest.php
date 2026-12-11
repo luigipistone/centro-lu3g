@@ -49,9 +49,17 @@ class AiMonitoringTest extends TestCase
         return ['name' => $name, 'modules' => $modules, 'clients_all' => true, 'projects_all' => true, 'expires_at' => now()->addMonth()->toDateString(), 'password' => self::PASSWORD, 'password_confirmation' => self::PASSWORD, 'current_password' => self::OWNER_PASSWORD];
     }
 
-    private function create(User $u, string $name = 'Agent', array $modules = ['clients', 'projects']): string
+    private function create(User $u, string $name = 'Agent', array $modules = ['clients', 'projects'], bool $withoutExpiry = false): string
     {
-        $this->actingAs($u)->post('/monitoring/ai/connections', $this->data($name, $modules))->assertRedirect(route('monitoring.ai.manage'));
+        $previous = config('monitoring.ai.allow_no_expiration');
+        if ($withoutExpiry) {
+            config(['monitoring.ai.allow_no_expiration' => true]);
+        }
+        try {
+            $this->actingAs($u)->post('/monitoring/ai/connections', $this->data($name, $modules) + ['expiration_mode' => $withoutExpiry ? 'never' : 'dated'])->assertRedirect(route('monitoring.ai.manage'));
+        } finally {
+            config(['monitoring.ai.allow_no_expiration' => $previous]);
+        }
 
         return DB::table('ai_monitoring_connections')->where('owner_id', $u->id)->where('name', $name)->value('id');
     }
@@ -152,7 +160,7 @@ class AiMonitoringTest extends TestCase
     {
         [$a,$b,$clients] = $this->fixture();
         $one = $this->create($a, 'One');
-        $other = $this->create($b, 'Other');
+        $other = $this->create($b, 'Other', withoutExpiry: true);
         $access = app(AiMonitoringAccess::class);
         $oneContext = $access->effective($access->connection($one));
         $otherContext = $access->effective($access->connection($other));
@@ -212,12 +220,17 @@ class AiMonitoringTest extends TestCase
         $this->withCredentials()->withCookie(AiMonitoringAccess::COOKIE,$cookie2);
         $this->getJson("/monitoring/ai/agents/$two/data/snapshot".$query)->assertStatus(410);
     }
-    public function test_oauth_family_requires_new_consent_after_thirty_days(): void
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function test_oauth_family_requires_new_consent_after_thirty_days(bool $withoutExpiry): void
     {
         [$owner] = $this->fixture();
         $data = $this->data('Long duration', ['clients']);
+        $data['expiration_mode'] = $withoutExpiry ? 'never' : 'dated';
         $data['expires_at'] = now()->addDays(90)->toDateString();
+        config(['monitoring.ai.allow_no_expiration' => $withoutExpiry]);
         $this->actingAs($owner)->post('/monitoring/ai/connections', $data)->assertRedirect(route('monitoring.ai.manage'));
+        config(['monitoring.ai.allow_no_expiration' => false]);
         $id = DB::table('ai_monitoring_connections')->where('name', 'Long duration')->value('id');
         $redirect = 'http://127.0.0.1:8765/callback';
         $client = $this->postJson('/monitoring/ai/oauth/register', ['client_name'=>'Lifetime test','redirect_uris'=>[$redirect],'token_endpoint_auth_method'=>'none'])->assertCreated()->json('client_id');
@@ -257,12 +270,17 @@ class AiMonitoringTest extends TestCase
         }
     }
 
-    public function test_remembered_oauth_consent_keeps_short_access_and_renews_past_thirty_days(): void
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function test_remembered_oauth_consent_keeps_short_access_and_renews_past_thirty_days(bool $withoutExpiry): void
     {
         [$owner, $other] = $this->fixture();
         $data = $this->data('Remembered agent', ['clients']);
+        $data['expiration_mode'] = $withoutExpiry ? 'never' : 'dated';
         $data['expires_at'] = now()->addDays(90)->toDateString();
+        config(['monitoring.ai.allow_no_expiration' => $withoutExpiry]);
         $this->actingAs($owner)->post('/monitoring/ai/connections', $data)->assertRedirect(route('monitoring.ai.manage'));
+        config(['monitoring.ai.allow_no_expiration' => false]);
         $id = DB::table('ai_monitoring_connections')->where('name', 'Remembered agent')->value('id');
         $connection = app(AiMonitoringAccess::class)->effective(app(AiMonitoringAccess::class)->connection($id));
         $redirect = 'http://127.0.0.1:8765/callback';
@@ -277,7 +295,7 @@ class AiMonitoringTest extends TestCase
         $grant = app(AiMonitoringAccess::class)->grant($token['refresh_token'],'refresh');
         $context = json_decode($grant->context,true);
         $this->assertTrue($context['remember_agent']);
-        $this->assertSame($connection->expires_at->timestamp,$context['deadline']);
+        $this->assertSame($connection->expires_at?->timestamp,$context['deadline']);
         $this->travel(31)->days();
         $this->rpc($token['access_token'],'tools/list')->assertUnauthorized();
         $refresh = ['client_id'=>$client,'grant_type'=>'refresh_token','refresh_token'=>$token['refresh_token'],'resource'=>route('monitoring.ai.mcp')];
@@ -321,10 +339,12 @@ class AiMonitoringTest extends TestCase
         $this->postJson('/monitoring/ai/oauth/token',array_replace($refresh,['refresh_token'=>$token['refresh_token']]))->assertStatus(400);
     }
 
-    public function test_remembered_browser_rotates_short_session_and_replay_revokes_family(): void
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function test_remembered_browser_rotates_short_session_and_replay_revokes_family(bool $withoutExpiry): void
     {
-        [$owner,$other]=$this->fixture();
-        $id=$this->create($owner,'Browser remember',['clients']);
+        [$owner, , $clients] = $this->fixture();
+        $id=$this->create($owner,'Browser remember',['clients'],$withoutExpiry);
         $otherId=$this->create($owner,'Other agent',['clients']);
         $this->guest();
         $base="/monitoring/ai/agents/$id";
@@ -338,10 +358,15 @@ class AiMonitoringTest extends TestCase
         $this->assertSame($base,$persistent->getPath());
         $old=$persistent->getValue();$short=$cookie->getValue();
         $this->withCredentials()->withCookie(AiMonitoringAccess::COOKIE,$short)->withCookie($remember,$old);
-        $this->getJson($base.'/data/snapshot')->assertOk();
+        $this->getJson($base.'/data/snapshot')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.entity_id', $clients[0]);
+        $this->getJson($base.'/data/items/clients/'.$clients[1])->assertNotFound();
         $this->getJson("/monitoring/ai/agents/$otherId/data/snapshot")->assertUnauthorized();
         $this->get('/dashboard')->assertRedirect(route('login'));
-        $this->travel(11)->minutes();
+        if ($withoutExpiry) {
+            $this->travel(45)->days();
+        } else {
+            $this->travel(11)->minutes();
+        }
         $renew=$this->getJson($base.'/data/snapshot')->assertOk();
         $new=$renew->getCookie($remember)->getValue();$newShort=$renew->getCookie(AiMonitoringAccess::COOKIE)->getValue();
         $this->assertNotSame($old,$new);$this->assertNotSame($short,$newShort);
@@ -355,11 +380,14 @@ class AiMonitoringTest extends TestCase
     public function test_remembered_browser_logout_permission_change_and_opt_in(): void
     {
         [$owner]=$this->fixture();
-        $id=$this->create($owner,'Browser remembered',['clients']);
+        $id=$this->create($owner,'Browser remembered',['clients'],true);
         $this->guest();
         $base="/monitoring/ai/agents/$id";$remember=\App\Services\MonitoringBrowserRemember::AI_COOKIE;
         $login=$this->post($base.'/login?remember_agent=1',['password'=>self::PASSWORD])->assertRedirect();
         $this->assertDatabaseMissing('ai_monitoring_grants',['connection_id'=>$id,'kind'=>'browser_remember']);
+        $this->withCredentials()->withCookie(AiMonitoringAccess::COOKIE, $login->getCookie(AiMonitoringAccess::COOKIE)->getValue());
+        $this->travel(31)->minutes();
+        $this->getJson($base.'/data/health')->assertUnauthorized();
         $login=$this->post($base.'/login',['password'=>self::PASSWORD,'remember_agent'=>1])->assertRedirect();
         $persistent=$login->getCookie($remember)->getValue();$short=$login->getCookie(AiMonitoringAccess::COOKIE)->getValue();
         $this->withCredentials()->withCookie($remember,$persistent)->withCookie(AiMonitoringAccess::COOKIE,$short);
@@ -369,6 +397,58 @@ class AiMonitoringTest extends TestCase
         $this->withCookie($remember,$login->getCookie($remember)->getValue())->withCookie(AiMonitoringAccess::COOKIE,$login->getCookie(AiMonitoringAccess::COOKIE)->getValue());
         DB::table('role_permissions')->where('role','editor')->where('permission','clients.view')->update(['allowed'=>false]);
         $this->getJson($base.'/data/health')->assertUnauthorized();
+    }
+
+    public function test_expiration_requires_explicit_choice_and_edit_invalidates_grants(): void
+    {
+        [$owner] = $this->fixture();
+        $id = $this->create($owner, 'Expiry choice', ['clients']);
+        $data = $this->data('Expiry choice', ['clients']);
+        $this->post("/monitoring/ai/connections/$id", array_replace($data, ['expires_at' => '']))
+            ->assertSessionHasErrors('expires_at');
+        $access = app(AiMonitoringAccess::class);
+        $row = $access->connection($id);
+        $this->assertNotNull($row->expires_at);
+        $context = $access->effective($row);
+        $this->travelTo(\Carbon\Carbon::parse($row->expires_at)->addSecond());
+        $this->assertNull($access->effective($row));
+        $this->travelBack();
+        $oldAccess = $access->issue($context, 'access', 10);
+        $oldRefresh = $access->issue($context, 'refresh', 60);
+        $oldBrowser = $access->issue($context, 'browser', 10);
+        $never = array_replace($data, ['expiration_mode' => 'never', 'expires_at' => '']);
+
+        $this->assertFalse(config('monitoring.ai.allow_no_expiration'));
+        $this->get('/monitoring/ai')->assertOk()->assertDontSee('Nessuna scadenza (fino a revoca)');
+        $this->post('/monitoring/ai/connections', $never)->assertSessionHasErrors('expiration_mode');
+        $this->post("/monitoring/ai/connections/$id", $never)->assertSessionHasErrors('expiration_mode');
+        $this->assertDatabaseCount('ai_monitoring_connections', 1);
+        $this->assertSame($row->expires_at, $access->connection($id)->expires_at);
+        $this->assertNotNull($access->grant($oldAccess, 'access'));
+
+        config(['monitoring.ai.allow_no_expiration' => true]);
+        $this->get('/monitoring/ai')->assertOk()->assertSee('Nessuna scadenza (fino a revoca)');
+        $existing = $this->create($owner, 'Never during rollout', ['clients'], withoutExpiry: true);
+        $this->post("/monitoring/ai/connections/$id", array_replace($data, ['expiration_mode' => 'never', 'expires_at' => '']))
+            ->assertRedirect(route('monitoring.ai.manage'));
+        $this->assertNull($access->connection($id)->expires_at);
+        $this->get('/monitoring/ai')->assertOk()->assertSee('Fino a revoca');
+        $this->assertNull($access->grant($oldAccess, 'access'));
+        $this->assertNull($access->grant($oldRefresh, 'refresh'));
+        $this->assertNull($access->grant($oldBrowser, 'browser'));
+        config(['monitoring.ai.allow_no_expiration' => false]);
+        $this->post('/monitoring/ai/connections', $never)->assertSessionHasErrors('expiration_mode');
+        $this->assertDatabaseCount('ai_monitoring_connections', 2);
+        $this->assertNull($access->connection($existing)->expires_at);
+        $this->assertNotNull($access->effective($access->connection($existing)));
+        $this->get('/monitoring/ai?connection='.$id)->assertOk()->assertDontSee('Nessuna scadenza (fino a revoca)');
+        $this->post("/monitoring/ai/connections/$id", $never)->assertRedirect(route('monitoring.ai.manage'));
+        $this->assertNull($access->connection($id)->expires_at);
+        $newRefresh = $access->issue($access->effective($access->connection($id)), 'refresh', null);
+        $this->post("/monitoring/ai/connections/$id", $data + ['expiration_mode' => 'dated'])
+            ->assertRedirect(route('monitoring.ai.manage'));
+        $this->assertNotNull($access->connection($id)->expires_at);
+        $this->assertNull($access->grant($newRefresh, 'refresh'));
     }
 
 }
