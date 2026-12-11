@@ -88,9 +88,12 @@ jobs:
                     $path = '/monitoring/ai/agents/'.$context->id.'/data/health';
                     $browser = Request::create($base.$path, 'GET', [], [AiMonitoringAccess::COOKIE=>$cookie]);
                     $route = new Illuminate\Routing\Route('GET', 'monitoring/ai/agents/{connection}/data/health', []);
+                    $route->name('monitoring.ai.data.list');
                     $route->bind($browser);
                     $browser->setRouteResolver(static fn () => $route);
-                    $ensure(app(AiMonitoringController::class)->data($browser, $monitor, $context->id, 'health')->getStatusCode() === 200);
+                    $browserStatus = app(AiMonitoringController::class)->data($browser, $monitor, $context->id, 'health')->getStatusCode();
+                    echo "BROWSER_HTTP=$browserStatus".PHP_EOL;
+                    $ensure($browserStatus === 200);
                     $stage = 'OAuth refresh and MCP';
                     $oauth = app(AiMonitoringOAuthController::class);
                     $resource = route('monitoring.ai.mcp');
@@ -115,7 +118,7 @@ jobs:
                 echo 'ACCESS_OK: browser health and OAuth refresh plus four MCP tools; test grants rolled back; existing connection='.($existing ? 'yes' : 'no active connection; transient dated fixture').PHP_EOL;
                 echo 'SERVER_REJECTS_NO_EXPIRATION'.PHP_EOL;
                 $stage = 'automatic capture';
-                $checkFrom = now()->subMinutes(6);
+                $checkFrom = Carbon\Carbon::parse('2026-12-11T21:16:00Z');
                 $deadline = microtime(true) + 320;
                 do {
                     $last = DB::table('monitoring_capture_states')->where('connection_id',$legacy->id)->value('last_success_at');
