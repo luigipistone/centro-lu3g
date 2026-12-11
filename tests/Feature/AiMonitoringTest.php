@@ -82,6 +82,69 @@ class AiMonitoringTest extends TestCase
         return $cookie->getValue();
     }
 
+    public function test_search_and_related_details_keep_the_owner_and_connection_scopes(): void
+    {
+        [$owner, , $clients, $projects] = $this->fixture();
+        DB::table('clients')->whereIn('id', $clients)->update(['name' => 'Livellara']);
+        DB::table('clients')->where('id', $clients[0])->update(['vat_number' => 'IT00000000000']);
+        $task = (string) Str::uuid();
+        $blocker = (string) Str::uuid();
+        foreach ([$task => 'Consegna', $blocker => 'Revisione'] as $id => $title) {
+            DB::table('tasks')->insert(['id' => $id, 'project_id' => $projects[0], 'title' => $title, 'due_date' => '2026-12-20']);
+            DB::table('task_assignees')->insert(['id' => (string) Str::uuid(), 'task_id' => $id, 'user_id' => $owner->id]);
+        }
+        DB::table('task_dependencies')->insert(['id' => (string) Str::uuid(), 'task_id' => $task, 'depends_on_task_id' => $blocker]);
+        $file = (string) Str::uuid();
+        DB::table('project_files')->insert(['id' => $file, 'project_id' => $projects[0], 'name' => 'Capitolato', 'original_name' => 'capitolato.pdf', 'path' => 'private-path']);
+
+        $contact = (string) Str::uuid();
+        $section = (string) Str::uuid();
+        DB::table('client_contacts')->insert(['id' => $contact, 'client_id' => $clients[0], 'first_name' => 'Elena', 'last_name' => 'Contatto', 'email' => 'elena@example.test', 'notes' => 'private-note']);
+        DB::table('project_sections')->insert(['id' => $section, 'project_id' => $projects[0], 'name' => 'Consegna finale']);
+        $connection = $this->create($owner, 'Research', ['clients', 'projects', 'tasks', 'project_files', 'client_contacts', 'project_sections']);
+        $cookie = $this->browser($connection);
+        $this->withCredentials()->withCookie(AiMonitoringAccess::COOKIE, $cookie);
+        $base = "/monitoring/ai/agents/$connection/data";
+        $this->getJson("$base/snapshot?q=Livellara")
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.entity_id', $clients[0])
+            ->assertJsonMissingPath('data.0.details.vat_number');
+        $this->getJson("$base/items/clients/".$clients[0])->assertOk()
+            ->assertJsonPath('data.0.details.vat_number', 'IT00000000000')->assertJsonMissingPath('data.0.details.notes');
+        $this->getJson("$base/items/clients/".$clients[1])->assertNotFound();
+        $this->getJson("$base/snapshot?modules=projects&client_id=".$clients[0])
+            ->assertOk()->assertJsonPath('data.0.entity_id', $projects[0]);
+        $page = $this->getJson("$base/snapshot?modules=tasks&limit=1&project_id=".$projects[0])
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('has_more', true);
+        $this->getJson("$base/snapshot?modules=tasks&limit=1&project_id=".$projects[0].'&cursor='.urlencode($page->json('next_cursor')))
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('has_more', false);
+        $this->getJson("$base/items/tasks/$task")->assertOk()
+            ->assertJsonPath('data.0.due_at', '2026-12-20')->assertJsonPath('data.0.blocked', true)
+            ->assertJsonPath('data.0.details.assignees_names.0', $owner->name)
+            ->assertJsonPath('data.0.details.dependency_ids.0', $blocker);
+        $this->getJson("$base/snapshot?modules=project_files&client_id=".$clients[0])
+            ->assertOk()->assertJsonPath('data.0.entity_id', $file)->assertJsonMissingPath('data.0.details.path');
+        $this->getJson("$base/snapshot?modules=tasks&from=2026-12-21&strict_period=1")->assertOk()->assertJsonCount(0, 'data');
+        $this->getJson("$base/items/client_contacts/$contact")->assertOk()
+            ->assertJsonPath('data.0.details.email', 'elena@example.test')->assertJsonMissingPath('data.0.details.notes');
+        $this->getJson("$base/snapshot?modules=project_sections&project_id=".$projects[0])
+            ->assertOk()->assertJsonPath('data.0.entity_id', $section);
+    }
+
+    public function test_team_directory_is_limited_to_explicit_user_scope(): void
+    {
+        $owner = $this->user('superadmin');
+        $other = $this->user();
+        $connection = $this->create($owner, 'Directory', ['team_directory']);
+        $cookie = $this->browser($connection);
+        $this->withCredentials()->withCookie(AiMonitoringAccess::COOKIE, $cookie);
+        $base = "/monitoring/ai/agents/$connection/data";
+        $this->getJson("$base/snapshot?modules=team_directory")->assertOk()
+            ->assertJsonCount(1, 'data')->assertJsonPath('data.0.entity_id', $owner->id);
+        $this->getJson("$base/items/team_directory/".$other->id)->assertNotFound();
+        $this->getJson("$base/items/team_directory/".$owner->id)->assertOk()
+            ->assertJsonMissingPath('data.0.details.email')->assertJsonMissingPath('data.0.details.password');
+    }
+
     public function test_owner_management_browser_isolation_and_shared_capture(): void
     {
         [$a,$b,$clients,$projects] = $this->fixture();
@@ -266,6 +329,7 @@ class AiMonitoringTest extends TestCase
         $snapshot=$this->getJson($base.'/snapshot?modules=tasks,projects')->assertOk()->assertJsonCount(3,'data')->json('data');
         foreach($snapshot as $row) {
             $item=$this->getJson($base.'/items/'.$row['entity_type'].'/'.$row['entity_id'])->assertOk()->json('data.0');
+            unset($item['details']['assignees_names'], $item['details']['followers_names']);
             $this->assertSame($item,$row);
         }
     }

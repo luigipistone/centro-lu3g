@@ -78,7 +78,7 @@ class MonitoringDottaTest extends TestCase
         $this->post($base.'/login', ['password'=>'bad'])->assertUnauthorized();
         $cookie = $this->portalLogin();
         $this->withCredentials()->withCookie(MonitoringDottaAccess::COOKIE, $cookie);
-        $this->get($base)->assertOk()->assertSee('Monitoraggio operativo riservato')->assertSee('Snapshot')->assertDontSee(self::PASSWORD);
+        $this->get($base)->assertOk()->assertSee('Monitoraggio operativo riservato')->assertSee('Ricerca')->assertDontSee(self::PASSWORD);
         $this->assertGuest();
         $this->get('/dashboard')->assertRedirect(route('login'));
         $this->getJson('/api/v1/monitoring/snapshot')->assertUnauthorized();

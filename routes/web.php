@@ -35,7 +35,7 @@ Route::withoutMiddleware([
             Route::post('/connections/{connection}', 'save')->whereUuid('connection')->middleware(['auth','throttle:10,1'])->name('update');
             Route::post('/connections/{connection}/revoke', 'revoke')->whereUuid('connection')->middleware('auth')->name('revoke');
             Route::get('/agents/{connection}', 'portal')->whereUuid('connection')->name('portal');
-            Route::post('/agents/{connection}/login', 'login')->whereUuid('connection')->middleware('throttle:5,1')->name('login');
+            Route::post('/agents/{connection}/login', 'login')->whereUuid('connection')->middleware('throttle:5,1,monitoring-ai-login:')->name('login');
             Route::post('/agents/{connection}/logout', 'logout')->whereUuid('connection')->name('logout');
             Route::get('/agents/{connection}/data/{endpoint}', 'data')->whereUuid('connection')->where('endpoint','snapshot|events|health')->middleware('throttle:120,1')->name('data.list');
             Route::get('/agents/{connection}/data/{endpoint}/{type}/{id}', 'data')->whereUuid('connection')->whereUuid('id')->where('endpoint','items')->where('type','[a-z_]+')->middleware('throttle:120,1')->name('data.item');
@@ -62,7 +62,7 @@ Route::prefix('monitoring/dotta')->name('monitoring.dotta.')->withoutMiddleware(
     \App\Http\Middleware\HandleInertiaRequests::class,
 ])->controller(\App\Http\Controllers\MonitoringDottaController::class)->group(function () {
     Route::get('/', 'index')->name('index');
-    Route::post('/login', 'login')->middleware('throttle:10,1')->name('login');
+    Route::post('/login', 'login')->middleware('throttle:10,1,monitoring-dotta-login:')->name('login');
     Route::post('/logout', 'logout')->name('logout');
     Route::get('/data/{endpoint}', 'data')->where('endpoint', 'snapshot|events|health')->middleware('throttle:120,1')->name('data.list');
     Route::get('/data/{endpoint}/{type}/{id}', 'data')->where('endpoint', 'items')->where('type', '[a-z_]+')->whereUuid('id')->middleware('throttle:120,1')->name('data.item');

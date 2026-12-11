@@ -24,7 +24,14 @@ class MonitoringRecords
         if (in_array($module, ['documents', 'airmail', 'video', 'smtp', 'smtp_tests', 'testing_sites', 'requests', 'notifications'], true) && !$this->access->allows($connection, 'users', $user)) {
             return DB::table('users')->whereRaw('1 = 0')->select('id', 'updated_at');
         }
-        if ($module === 'documents') return DB::table('company_documents')->whereIn('category', ['corsi_attestati', 'documenti_vari'])->where(fn ($q) => $q->where('audience', 'all')->orWhereIn('id', DB::table('company_document_user')->where('user_id', $user)->select('company_document_id'))->orWhereIn('id', DB::table('company_document_group')->whereIn('document_group_id', DB::table('document_group_user')->where('user_id', $user)->select('document_group_id'))->select('company_document_id')))->select('id', 'category', 'created_at', 'updated_at')->selectSub(DB::table('company_document_reads')->whereColumn('company_document_id', 'company_documents.id')->where('user_id', $user)->select('read_at')->limit(1), 'read_at');
+        if ($module === 'team_directory') {
+            $profiles = DB::table('users')->leftJoin('profiles', 'profiles.user_id', '=', 'users.id')
+                ->where('users.account_status', 'active')->select('users.id', 'users.name', 'profiles.job_title',
+                    'profiles.department', 'profiles.team_division', 'profiles.company_phone')
+                ->selectRaw('COALESCE(profiles.updated_at, users.updated_at) as updated_at');
+            return DB::query()->fromSub($this->access->constrain($profiles, $connection, 'users', 'users.id'), 'team_directory');
+        }
+        if ($module === 'documents') return DB::table('company_documents')->whereIn('category', ['corsi_attestati', 'documenti_vari'])->where(fn ($q) => $q->where('audience', 'all')->orWhereIn('id', DB::table('company_document_user')->where('user_id', $user)->select('company_document_id'))->orWhereIn('id', DB::table('company_document_group')->whereIn('document_group_id', DB::table('document_group_user')->where('user_id', $user)->select('document_group_id'))->select('company_document_id')))->select('id', 'title', 'category', 'created_at', 'updated_at')->selectSub(DB::table('company_document_reads')->whereColumn('company_document_id', 'company_documents.id')->where('user_id', $user)->select('read_at')->limit(1), 'read_at');
         if ($module === 'airmail') return DB::table('airmail_transfers')->where('user_id', $user)->select('id', 'status', 'expires_at', 'email_sent_at', 'created_at', 'updated_at');
         if ($module === 'video') return DB::table('video_conversions')->where('user_id', $user)->select('id', 'status', 'expires_at', 'created_at', 'updated_at');
         if ($module === 'smtp') return DB::table('smtp_provision_operations')->where('user_id', $user)->select('id', 'status', 'created_at', 'updated_at');
@@ -44,12 +51,21 @@ class MonitoringRecords
         if ($module === 'licenses') return DB::table('inventory_items')->where('type', 'digital')->when($role !== 'superadmin', fn ($q) => $q->where('created_by', $user))->select('id', 'name', 'category', 'renewal_date', 'updated_at');
         if ($module === 'editorial') return DB::table('client_service_updates')->whereIn('client_id', (clone $visibleClients)->select('id'))->whereIn('service_id', DB::table('services')->whereIn(DB::raw('UPPER(name)'), ['SOCIAL', 'NEWSLETTER', 'SEO'])->select('id'))->when($role !== 'superadmin', fn ($q) => $q->where('responsible_user_id', $user))->select('id', 'client_id', 'service_id', 'cadence', 'updated_at');
         if ($module === 'holidays') return DB::table('attendance_holidays')->select('id', 'name', 'day', 'end_day', 'recurs_annually', 'updated_at');
+        if ($module === 'client_contacts') return DB::table('client_contacts')
+            ->whereIn('client_id', (clone $visibleClients)->select('id'))
+            ->select('id', 'client_id', 'first_name', 'last_name', 'role', 'updated_at');
         if ($module === 'clients') return $visibleClients->select('id', 'name', 'active', 'website', 'updated_at');
         if ($module === 'availability') return $this->access->constrain(DB::table('absence_requests')->when($role !== 'superadmin', fn ($q) => $q->where('user_id', $user))->where('status', 'approved')->whereNotIn('type', ['smart_working', 'travel'])->where(fn ($q) => $q->where('type', '!=', 'other')->orWhereNull('cause_code')->orWhereNotIn('cause_code', DB::table('attendance_causes')->where('reduces_presence', false)->select('code'))), $connection, 'users', 'user_id')->select('id', 'user_id', 'start_date', 'end_date', 'start_time', 'end_time', 'status', 'updated_at');
         if ($module === 'inventory') return $this->access->constrain(DB::table('inventory_units')->when($role !== 'superadmin', fn ($q) => $q->where('assigned_user_id', $user))->whereNotNull('assigned_user_id'), $connection, 'users', 'assigned_user_id')->select('id', 'item_id', 'assigned_user_id', 'condition', 'purchased_at', 'warranty_until', 'updated_at');
         $clients = $visibleClients->select('id');
         $advertising = DB::table('services')->whereIn(DB::raw('UPPER(name)'), ['ADV', 'ADS', 'ADVERTISING', 'GOOGLE ADS', 'META ADS'])->select('id');
         $projects = $this->access->constrain(DB::table('projects'), $connection, 'projects', 'id')->whereIn('client_id', $clients)->where(fn ($q) => $q->whereNull('service_id')->orWhereNotIn('service_id', $advertising))->when($role !== 'superadmin', fn ($q) => $q->whereIn('id', $memberProjects));
+        if (in_array($module, ['project_files', 'project_sections'], true)) {
+            $fields = $module === 'project_files' ? ['kind', 'mime_type', 'size'] : ['position'];
+            return DB::table($module)->whereIn('project_id', (clone $projects)->select('id'))
+                ->select('id', 'project_id', 'name', 'created_at', 'updated_at', ...$fields)
+                ->selectSub(DB::table('projects')->whereColumn('projects.id', $module.'.project_id')->select('client_id'), 'client_id');
+        }
         if ($module === 'wordpress') return DB::table('wordpress_provisionings')->whereIn('project_id', (clone $projects)->select('id'))->whereIn('client_id', $clients)->select('id', 'client_id', 'project_id', 'status', 'progress', 'started_at', 'completed_at', 'updated_at');
         if ($module === 'figma') return DB::table('figma_design_systems')->whereIn('project_id', (clone $projects)->select('id'))->select('id', 'project_id', 'status', 'analyzed_at', 'applied_at', 'updated_at');
         if ($module === 'ai_agency') return DB::table('ai_agency_runs')->whereIn('project_id', $projects->select('id'))->select('id', 'project_id', 'status', 'approved_at', 'created_at', 'updated_at');
@@ -74,6 +90,54 @@ class MonitoringRecords
         $query = $tasks->select('id', 'title', 'client_id', 'project_id', 'parent_task_id', 'task_type', 'status', 'priority', 'start_date', 'due_date', 'due_time', 'recurring_enabled', 'recurring_interval_value', 'recurring_interval_unit', 'updated_at', 'google_cancelled_at', 'teamleader_cancelled_at', 'google_starts_at', 'google_ends_at', 'teamleader_starts_at', 'teamleader_ends_at');
         if ($module === 'calendar') $query->addSelect('google_event_id', 'teamleader_meeting_id');
         return $query;
+    }
+
+    public function search($query, string $module, string $term): void
+    {
+        $columns = match ($module) {
+            'clients' => ['id', 'name', 'legal_name', 'vat_number'],
+            'projects', 'services', 'holidays', 'licenses', 'project_files', 'project_sections', 'team_directory' => ['id', 'name'],
+            'client_contacts' => ['id', 'first_name', 'last_name'],
+            'tasks', 'calendar', 'documents' => ['id', 'title'],
+            'requests' => ['id', 'subject'],
+            default => ['id'],
+        };
+        // Apply the same accent-insensitive matching as the ordinary client list.
+        if (\App\Support\TextSearch::normalize($term) === '') {
+            $query->whereRaw('1 = 0');
+
+            return;
+        }
+        $query->where(fn ($matches) => \App\Support\TextSearch::apply($matches, $columns, $term));
+    }
+
+    public function detail(ApiConnection $connection, string $module, object $row, string $user): array
+    {
+        $result = $this->serialize($connection, $module, $row, $user);
+        if ($module === 'clients') {
+            $profile = DB::table('clients')->where('id', $row->id)->first([
+                'legal_name', 'business_sector', 'vat_number', 'tax_code', 'email', 'phone', 'country', 'street', 'street_number',
+                'postal_code', 'city', 'province', 'created_at',
+            ]);
+            $result['details'] += (array) $profile;
+        }
+        if ($module === 'inventory') {
+            $result['details'] += (array) DB::table('inventory_items')->where('id', $row->item_id)->first(['brand','model','model_year']);
+        }
+        if ($module === 'licenses') {
+            $result['details'] += (array) DB::table('inventory_items')->where('id', $row->id)->first(['license_type','capacity_total','used_count']);
+        }
+        if ($module === 'client_contacts') {
+            $result['details'] += (array) DB::table('client_contacts')->where('id', $row->id)->first(['email', 'phone']);
+        }
+        if (in_array($module, ['tasks', 'calendar'], true)) {
+            foreach (['assignees', 'followers'] as $relation) {
+                $result['details'][$relation.'_names'] = DB::table('users')
+                    ->whereIn('id', $result['details'][$relation])->orderBy('name')->pluck('name')->all();
+            }
+        }
+
+        return $result;
     }
 
     public function serialize(ApiConnection $connection, string $module, object $row, string $userId, ?array $loaded = null): array
@@ -122,9 +186,10 @@ class MonitoringRecords
                 'overdue' => (clone $taskQuery)->where('status', '!=', 'done')->where('due_date', '<', now('Europe/Rome')->toDateString())->count(),
             ];
         }
+        if ($module === 'client_contacts') $result['title'] = trim($row->first_name.' '.$row->last_name);
         if ($module === 'password_summary') $result['title'] = 'Riepilogo rotazioni dichiarate';
         if ($module === 'documents') {
-            $result['title'] = 'Documento aziendale';
+            $result['title'] = $row->title;
             $result['status'] = $row->read_at ? 'read' : 'unread';
         }
         if ($module === 'calendar') {

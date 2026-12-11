@@ -130,7 +130,7 @@
             @else
                 <div class="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-gray-400">Centro AI Monitoring</div>
                 <nav aria-label="Navigazione Monitoring" class="space-y-1">
-                    <button type="button" data-kind="snapshot" aria-selected="true" class="nav-link nav-link-active">@include('layouts.monitoring-icon',['icon'=>'dashboard']) Snapshot</button>
+                    <button type="button" data-kind="snapshot" aria-selected="true" class="nav-link nav-link-active">@include('layouts.monitoring-icon',['icon'=>'dashboard']) Ricerca</button>
                     <button type="button" data-kind="events" aria-selected="false" class="nav-link">@include('layouts.monitoring-icon',['icon'=>'file']) Eventi</button>
                     <button type="button" data-kind="health" aria-selected="false" class="nav-link">@include('layouts.monitoring-icon',['icon'=>'monitor']) Health</button>
                     <button type="button" data-kind="items" aria-selected="false" class="nav-link">@include('layouts.monitoring-icon',['icon'=>'check']) Dettagli</button>

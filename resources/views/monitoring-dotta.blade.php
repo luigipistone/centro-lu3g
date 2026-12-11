@@ -1,6 +1,6 @@
 @php
     $aiConnection = $aiConnection ?? null;
-    $moduleLabels = ['clients'=>'Clienti','projects'=>'Progetti','tasks'=>'Task','calendar'=>'Calendario','holidays'=>'Festività','availability'=>'Disponibilità','requests'=>'Richieste clienti','inventory'=>'Inventario','comments'=>'Commenti','notifications'=>'Notifiche','services'=>'Servizi','documents'=>'Documenti','airmail'=>'Airmail','video'=>'Conversioni video','smtp'=>'SMTP','smtp_tests'=>'Test SMTP','testing_sites'=>'Siti di test','ai_agency'=>'Agenzia AI','backups'=>'Backup','report_sync'=>'Sincronizzazione report','editorial'=>'Editoriale','licenses'=>'Licenze','password_summary'=>'Riepilogo password','wordpress'=>'WordPress','figma'=>'Figma'];
+    $moduleLabels = ['clients'=>'Clienti','projects'=>'Progetti','tasks'=>'Task','calendar'=>'Calendario','holidays'=>'Festività','availability'=>'Disponibilità','requests'=>'Richieste clienti','inventory'=>'Inventario','comments'=>'Commenti','notifications'=>'Notifiche','services'=>'Servizi','documents'=>'Documenti','airmail'=>'Airmail','video'=>'Conversioni video','smtp'=>'SMTP','smtp_tests'=>'Test SMTP','testing_sites'=>'Siti di test','ai_agency'=>'Agenzia AI','backups'=>'Backup','report_sync'=>'Sincronizzazione report','editorial'=>'Editoriale','licenses'=>'Licenze','password_summary'=>'Riepilogo password','wordpress'=>'WordPress','figma'=>'Figma','project_files'=>'Documenti di progetto','client_contacts'=>'Contatti clienti','project_sections'=>'Fasi di progetto','team_directory'=>'Rubrica aziendale'];
     $portalTitle = $aiConnection ? 'Centro AI Monitoring' : 'Centro · Dotta';
     $portalIndex = $aiConnection ? route('monitoring.ai.portal', $aiConnection) : route('monitoring.dotta.index');
     $portalLogin = $aiConnection ? route('monitoring.ai.login', $aiConnection) : route('monitoring.dotta.login');
@@ -43,13 +43,14 @@
 <section class="surface monitoring-card">
 <div class="monitoring-row"><div><h1 class="text-xl font-bold text-gray-950">{{ $aiConnection ? "Centro AI Monitoring" : "Monitoring Dotta" }}</h1><p class="monitoring-muted mb-3 text-sm">Consulta i dati autorizzati e il registro incrementale. Nessuna operazione di modifica.</p></div><span class="monitoring-pill">Sola lettura · 5 min</span></div>
 <nav class="monitoring-tabs" aria-label="Tipo di consultazione">
-<button class="btn btn-outline" type="button" data-kind="snapshot" aria-selected="true">Snapshot</button>
+<button class="btn btn-outline" type="button" data-kind="snapshot" aria-selected="true">Ricerca</button>
 <button class="btn btn-outline" type="button" data-kind="events" aria-selected="false">Eventi</button>
 <button class="btn btn-outline" type="button" data-kind="health" aria-selected="false">Health</button>
 <button class="btn btn-outline" type="button" data-kind="items" aria-selected="false">Dettagli</button>
 </nav>
 <form id="filters">
 <div class="monitoring-grid">
+<label class="monitoring-label" data-for="snapshot">Cerca per nome o identificativo<input class="form-control" id="q" minlength="2" maxlength="120" type="search"></label>
 <label class="monitoring-label" id="module-label">Modulo<select class="form-control" id="module"><option value="">Tutti i moduli autorizzati</option>@foreach($modules as $module)<option value="{{ $module }}">{{ $moduleLabels[$module] ?? $module }}</option>@endforeach</select></label>
 <label class="monitoring-label" data-for="snapshot events">Record per pagina<select class="form-control" id="limit"><option>25</option><option>50</option><option selected>100</option></select></label>
 <label class="monitoring-label" data-for="snapshot">Stato<input class="form-control" id="status" maxlength="40" placeholder="es. in_progress"></label>
@@ -57,8 +58,12 @@
 <label class="monitoring-label" data-for="snapshot">Dal<input class="form-control" id="from" type="date"></label>
 <label class="monitoring-label" data-for="snapshot">Al<input class="form-control" id="to" type="date"></label>
 <label class="monitoring-label" data-for="snapshot">Aggiornati da<input class="form-control" id="updated_since" type="date"></label>
-<label class="monitoring-label" data-for="snapshot">ID cliente<input class="form-control" id="client_id" maxlength="36"></label>
-<label class="monitoring-label" data-for="snapshot">ID progetto<input class="form-control" id="project_id" maxlength="36"></label>
+@if(in_array('clients', $modules, true))
+<label class="monitoring-label" data-for="snapshot">Cliente<input class="form-control" id="client_id_name" list="client_id_options" autocomplete="off" placeholder="Digita almeno due caratteri"><datalist id="client_id_options"></datalist><input type="hidden" id="client_id"></label>
+@endif
+@if(in_array('projects', $modules, true))
+<label class="monitoring-label" data-for="snapshot">Progetto<input class="form-control" id="project_id_name" list="project_id_options" autocomplete="off" placeholder="Digita almeno due caratteri"><datalist id="project_id_options"></datalist><input type="hidden" id="project_id"></label>
+@endif
 <label class="monitoring-label" data-for="snapshot">Assegnati a me<select class="form-control" id="assigned_to_me"><option value="">Tutti</option><option value="1">Sì</option><option value="0">No</option></select></label>
 <label class="monitoring-label" data-for="snapshot">Seguiti da me<select class="form-control" id="followed_by_me"><option value="">Tutti</option><option value="1">Sì</option><option value="0">No</option></select></label>
 <label class="monitoring-label" data-for="items">ID record<input class="form-control" id="entity_id" maxlength="36" placeholder="UUID"></label>
@@ -68,9 +73,10 @@
 </section>
 <section class="surface monitoring-card">
 <div class="monitoring-row"><h2 class="text-lg font-bold text-gray-950">Risultato</h2><span id="summary" role="status" aria-live="polite">Caricamento…</span></div>
-<p class="monitoring-muted mt-2 text-sm" id="hint">Le pagine contengono al massimo 100 record. Usa i dettagli per approfondire un record.</p>
+<p class="monitoring-muted mt-2 text-sm" id="hint">Il periodo filtra la scadenza dei task, l’intervallo di festività e indisponibilità e la data di aggiornamento degli altri record.</p>
 <div class="monitoring-table-wrap"><table class="monitoring-table" id="table" hidden><thead><tr><th>Modulo</th><th>Record</th><th>Stato / evento</th><th>Dettagli</th></tr></thead><tbody id="rows"></tbody></table></div>
-<pre class="monitoring-json mt-4" id="json" tabindex="0" aria-label="Risposta JSON"></pre>
+<article id="record-detail" class="monitoring-stack" hidden></article>
+<details id="json-panel"><summary>Risposta JSON</summary><pre class="monitoring-json mt-4" id="json" tabindex="0"></pre></details>
 </section>
 @endif
 <footer class="monitoring-footer">Dati riservati · Non condividere la password o la sessione · Nessun invio email</footer>
@@ -85,7 +91,19 @@ const moduleLabels = @json($moduleLabels);
 const el = id => document.getElementById(id);
 let kind = 'snapshot', last = null, lastQuery = null, loading = false;
 const cursors = new Map(), baselines = new Map();
-const fields = ['status','priority','from','to','updated_since','client_id','project_id','assigned_to_me','followed_by_me'];
+const cursorKey = key => 'centro.monitoring.events:' + new URL(base).pathname + ':' + key;
+function eventCursor(key) {
+    if (cursors.has(key)) return cursors.get(key);
+    try { return sessionStorage.getItem(cursorKey(key)); } catch (_) { return null; }
+}
+function saveEventCursor(key, cursor) {
+    if (cursor) cursors.set(key, cursor); else cursors.delete(key);
+    try {
+        if (cursor) sessionStorage.setItem(cursorKey(key), cursor);
+        else sessionStorage.removeItem(cursorKey(key));
+    } catch (_) { /* Cursor remains available in this page. */ }
+}
+const fields = ['q','status','priority','from','to','updated_since','client_id','project_id','assigned_to_me','followed_by_me'];
 const moduleKey = () => el('module').value || '*';
 function setKind(value) {
     kind = value; last = null; lastQuery = null;
@@ -93,13 +111,14 @@ function setKind(value) {
     document.querySelectorAll('[data-for]').forEach(node => node.hidden = !node.dataset.for.split(' ').includes(kind));
     el('next').disabled = true; el('resume').hidden = kind !== 'events';
     el('baseline').hidden = kind !== 'events';
-    el('table').hidden = true; el('json').textContent = ''; el('summary').textContent = 'Pronto';
+    el('table').hidden = true; el('record-detail').hidden = true; el('json').textContent = ''; el('summary').textContent = 'Pronto';
 }
 function query() {
     const p = {};
     if (el('module').value) p.modules = el('module').value;
     if (kind === 'snapshot' || kind === 'events') p.limit = el('limit').value;
-    if (kind === 'snapshot') for (const field of fields) if (el(field).value) p[field] = el(field).value;
+    if (kind === 'snapshot') for (const field of fields) if (el(field)?.value) p[field] = el(field).value;
+    if (p.from || p.to) p.strict_period = 1;
     return p;
 }
 async function request(endpoint, params = {}, type = '', id = '') {
@@ -115,46 +134,138 @@ async function request(endpoint, params = {}, type = '', id = '') {
     if (!res.ok) throw new Error(data.error || 'Richiesta non riuscita.');
     return data;
 }
+function openRecord(type, id) {
+    setKind('items');
+    el('module').value = type;
+    el('entity_id').value = id;
+    load();
+}
+function related(module, filters) {
+    setKind('snapshot');
+    el('module').value = module;
+    load(null, false, {modules:module, limit:el('limit').value, ...filters});
+}
+function action(label, run) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn-outline';
+    button.textContent = label;
+    button.addEventListener('click', run);
+    return button;
+}
+const detailLabels = {legal_name:'Ragione sociale',vat_number:'Partita IVA',business_sector:'Settore',country:'Paese',street:'Via',street_number:'Numero',postal_code:'CAP',city:'Città',province:'Provincia',website:'Sito web',email:'Email',phone:'Telefono',tax_code:'Codice fiscale',created_at:'Creato il',start_date:'Inizio',due_date:'Scadenza',due_time:'Ora',assignees_names:'Assegnatari',followers_names:'Follower',blocked:'Bloccato',blocker_reason:'Motivo del blocco',status:'Stato',priority:'Priorità',kind:'Tipo',size:'Dimensione (byte)',category:'Categoria',role:'Ruolo',position:'Posizione',job_title:'Funzione',department:'Reparto',team_division:'Divisione',company_phone:'Telefono aziendale',brand:'Marca',model:'Modello',model_year:'Anno',license_type:'Tipo di licenza',capacity_total:'Capacità',used_count:'Utilizzate'};
+function renderDetail(item) {
+    const panel = el('record-detail');
+    panel.replaceChildren();
+    panel.hidden = !item;
+    if (!item) return;
+    const title = document.createElement('h3');
+    title.className = 'text-lg font-bold';
+    title.textContent = item.title || moduleLabels[item.entity_type] || item.entity_type;
+    const list = document.createElement('dl');
+    list.className = 'monitoring-grid';
+    for (const [key,label] of Object.entries(detailLabels)) {
+        const value = item.details?.[key] ?? item[key];
+        if (value == null || value === '' || (Array.isArray(value) && !value.length)) continue;
+        const group = document.createElement('div'), term = document.createElement('dt'), definition = document.createElement('dd');
+        term.className = 'monitoring-muted';
+        term.textContent = label;
+        definition.textContent = typeof value === 'boolean' ? (value ? 'Sì' : 'No') : (Array.isArray(value) ? value.join(', ') : value);
+        group.append(term, definition);
+        list.append(group);
+    }
+    const links = document.createElement('div');
+    links.className = 'monitoring-actions';
+    if (item.entity_type === 'clients' || item.entity_type === 'projects') {
+        const field = item.entity_type === 'clients' ? 'client_id' : 'project_id';
+        const targets = item.entity_type === 'clients' ? ['projects','tasks','requests','project_files','client_contacts'] : ['tasks','requests','project_files','project_sections'];
+        for (const module of targets.filter(target => modules.includes(target))) {
+            links.append(action(moduleLabels[module], () => related(module, {[field]:item.entity_id})));
+        }
+    }
+    for (const [module,id,label] of [['clients',item.client_id,'Apri cliente'],['projects',item.project_id,'Apri progetto']]) {
+        if (id && modules.includes(module)) links.append(action(label, () => openRecord(module,id)));
+    }
+    if (modules.includes('tasks')) {
+        for (const [index,id] of (item.details?.dependency_ids || []).entries()) {
+            links.append(action('Apri dipendenza ' + (index + 1), () => openRecord('tasks',id)));
+        }
+    }
+    panel.append(title, list, links);
+}
 function render(data) {
     el('json').textContent = JSON.stringify(data, null, 2);
     el('summary').textContent = (data.data?.length || 0) + ' record' + (data.has_more ? ' · altre pagine disponibili' : ' · fine pagina');
     const body = el('rows'); body.replaceChildren();
+    renderDetail(kind === 'items' ? data.data?.[0] : null);
+    if (kind === 'items') { el('table').hidden = true; return; }
     for (const item of data.data || []) {
         if (!item.entity_type || !item.entity_id) continue;
         const tr = document.createElement('tr');
-        for (const value of [moduleLabels[item.entity_type] || item.entity_type,item.title || item.entity_id,item.event_type || item.status || '—']) {
+        for (const value of [moduleLabels[item.entity_type] || item.entity_type,item.title || item.entity_id,[item.event_type || item.status, item.due_at ? 'Scadenza ' + item.due_at.slice(0,10) : null, item.blocked === true ? 'Bloccato' : null].filter(Boolean).join(' · ') || '—']) {
             const td = document.createElement('td'); td.textContent = value; tr.append(td);
         }
         const td = document.createElement('td'), b = document.createElement('button');
         b.type = 'button'; b.className = 'btn btn-outline'; b.textContent = 'Apri';
-        b.addEventListener('click', () => { setKind('items'); el('module').value = item.entity_type; el('entity_id').value = item.entity_id; load(); });
+        b.addEventListener('click', () => openRecord(item.entity_type, item.entity_id));
         td.append(b); tr.append(td); body.append(tr);
     }
     el('table').hidden = !body.children.length;
 }
-async function load(cursor = null, continuation = false) {
+async function load(cursor = null, continuation = false, override = null) {
     if (loading) return;
     loading = true; el('summary').textContent = 'Caricamento…'; el('next').disabled = true;
-    const active = kind, p = continuation && lastQuery ? {...lastQuery} : query(), key = p.modules || '*';
+    const active = kind, p = continuation && lastQuery ? {...lastQuery} : (override || query()), key = p.modules || '*';
     if (cursor) p.cursor = cursor;
     try {
         const result = await request(active, active === 'items' ? {} : p, el('module').value, el('entity_id').value.trim());
         if (active !== kind) return;
         last = result; lastQuery = {...p}; delete lastQuery.cursor;
         if (active === 'snapshot' && result.events_cursor) baselines.set(key, result.events_cursor);
-        if (active === 'events' && result.next_cursor) cursors.set(key, result.next_cursor);
+        if (active === 'events' && result.next_cursor) saveEventCursor(key, result.next_cursor);
         render(result); el('next').disabled = !result.has_more || !result.next_cursor;
     } catch (err) { el('summary').textContent = err.message; el('json').textContent = ''; el('table').hidden = true; }
     finally { loading = false; }
 }
 document.querySelectorAll('[data-kind]').forEach(btn => btn.addEventListener('click', () => { if (!loading) setKind(btn.dataset.kind); }));
-el('filters').addEventListener('submit', e => { e.preventDefault(); load(kind === 'events' ? cursors.get(moduleKey()) : null); });
+el('filters').addEventListener('submit', e => { e.preventDefault();
+    if (kind === 'snapshot' && ['client_id','project_id'].some(key => el(key+'_name')?.value && !el(key).value)) {
+        el('summary').textContent = 'Scegli il cliente o il progetto dai suggerimenti.';
+        return;
+    }
+    load(kind === 'events' ? eventCursor(moduleKey()) : null); });
 el('next').addEventListener('click', () => { if (last?.next_cursor) load(last.next_cursor,true); });
-el('resume').addEventListener('click', () => load(cursors.get(moduleKey()) || null));
+el('resume').addEventListener('click', () => load(eventCursor(moduleKey()) || null));
 el('baseline').addEventListener('click', () => { const cursor = baselines.get(moduleKey()); if (cursor) load(cursor); else el('summary').textContent = 'Consulta prima uno snapshot dello stesso modulo.'; });
-el('restart').addEventListener('click', () => { if (kind === 'events') cursors.delete(moduleKey()); load(); });
+el('restart').addEventListener('click', () => { if (kind === 'events') saveEventCursor(moduleKey(), null); load(); });
 el('module').addEventListener('change', () => {last=null;lastQuery=null;el('next').disabled=true;});
-setKind('snapshot'); load();
+for (const [key,module] of [['client_id','clients'],['project_id','projects']]) {
+    const input = el(key+'_name');
+    if (!input) continue;
+    const options = el(key+'_options'), selection = new Map();
+    let timer;
+    input.addEventListener('input', () => {
+        clearTimeout(timer);
+        const value = input.value.trim();
+        el(key).value = selection.get(value) || '';
+        if (el(key).value || value.length < 2) return;
+        timer = setTimeout(async () => {
+            try {
+                const suggestions = await request('snapshot', {modules:module,q:value,limit:12});
+                if (input.value.trim() !== value) return;
+                selection.clear();
+                options.replaceChildren();
+                for (const item of suggestions.data) {
+                    const option = document.createElement('option');
+                    option.value = item.title + ' · ' + item.entity_id.slice(0,8);
+                    selection.set(option.value,item.entity_id);
+                    options.append(option);
+                }
+            } catch (_) { el('summary').textContent = 'Suggerimenti non disponibili.'; }
+        }, 250);
+    });
+}
+setKind('snapshot');
 // Optional browser-native WebMCP; no external server or bearer, no writes.
 if (navigator.modelContext && typeof navigator.modelContext.registerTool === 'function') {
     const textResult = data => ({content:[{type:'text',text:JSON.stringify(data)}]});
@@ -163,7 +274,7 @@ if (navigator.modelContext && typeof navigator.modelContext.registerTool === 'fu
     const cursorSchema = {type:'string',description:'Cursore restituito dalla richiesta precedente'};
     const register = (name,description,properties,execute,required=[]) => navigator.modelContext.registerTool({name,description,inputSchema:{type:'object',properties,required,additionalProperties:false},execute:async args=>textResult(await execute(args || {}))});
     try {
-        register('centro_monitoring_snapshot','Leggi una pagina dello snapshot autorizzato',{modules:moduleSchema,limit:pageSchema,cursor:cursorSchema,status:{type:'string'},priority:{type:'string'},client_id:{type:'string'},project_id:{type:'string'},from:{type:'string'},to:{type:'string'},updated_since:{type:'string'},assigned_to_me:{type:'boolean'},followed_by_me:{type:'boolean'}},args=>{const p={...args};for(const field of ['assigned_to_me','followed_by_me'])if(typeof p[field]==='boolean')p[field]=p[field]?1:0;return request('snapshot',p);});
+        register('centro_monitoring_snapshot','Leggi una pagina dello snapshot autorizzato',{q:{type:'string'},modules:moduleSchema,limit:pageSchema,cursor:cursorSchema,status:{type:'string'},priority:{type:'string'},client_id:{type:'string'},project_id:{type:'string'},from:{type:'string'},to:{type:'string'},updated_since:{type:'string'},assigned_to_me:{type:'boolean'},followed_by_me:{type:'boolean'}},args=>{const p={...args};for(const field of ['assigned_to_me','followed_by_me'])if(typeof p[field]==='boolean')p[field]=p[field]?1:0;return request('snapshot',p);});
         register('centro_monitoring_events','Leggi eventi incrementali autorizzati',{modules:moduleSchema,limit:pageSchema,cursor:cursorSchema},args=>request('events',args));
         register('centro_monitoring_health','Leggi lo stato delle fonti autorizzate',{modules:moduleSchema},args=>request('health',args));
         register('centro_monitoring_item','Leggi un singolo record autorizzato',{type:{type:'string',enum:modules},id:{type:'string'}},args=>request('items',{},args.type,args.id),['type','id']);

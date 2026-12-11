@@ -34,7 +34,7 @@ class AiMonitoringMcpController extends Controller
         $modules = ['type' => 'string', 'description' => 'Comma-separated authorized modules'];
         $limit = ['type' => 'integer', 'minimum' => 1, 'maximum' => 100];
         $cursor = ['type' => 'string'];
-        $snapshot = ['modules' => $modules, 'limit' => $limit, 'cursor' => $cursor];
+        $snapshot = ['q' => ['type' => 'string'], 'modules' => $modules, 'limit' => $limit, 'cursor' => $cursor];
         foreach (['from', 'to', 'status', 'priority', 'client_id', 'project_id', 'updated_since'] as $field) {
             $snapshot[$field] = ['type' => 'string'];
         }
