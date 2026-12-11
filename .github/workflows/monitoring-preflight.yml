@@ -1,4 +1,4 @@
-name: Monitoring migration preflight (read-only)
+name: AI Monitoring production backup and preflight
 on:
   push:
     branches: [monitoring-controlled-preflight-20261211]
@@ -19,7 +19,7 @@ jobs:
           username: ${{ secrets.PLESK_USER }}
           key: ${{ secrets.PLESK_SSH_KEY }}
           port: 22
-          command_timeout: 2m
+          command_timeout: 12m
           script: |
             set -eu
             cd /var/www/vhosts/lu3g.com/centro.lu3g.com
@@ -211,4 +211,112 @@ jobs:
                 exit(3);
             }
             echo 'PREFLIGHT_OK: only the expected Monitoring migration is pending'.PHP_EOL;
+            PHP
+            umask 077
+            exec 9>/tmp/centro-lu3g-deploy.lock
+            flock -n 9
+            base=266e9cdb304df2606351299bb01aa5612f29703a
+            test "$(git -C /var/www/vhosts/lu3g.com/git/centro-lu3g rev-parse HEAD)" = "$base"
+            work=$(mktemp -d /tmp/centro-bk.XXXXXX)
+            server_pid=
+            cleanup() {
+              if [ -n "$server_pid" ]; then kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; fi
+              rm -rf -- "$work"
+            }
+            trap cleanup EXIT
+            setup=$(command -v mariadb-install-db || command -v mysql_install_db || true)
+            server=$(command -v mariadbd || command -v mysqld || true)
+            client=$(command -v mariadb || command -v mysql || true)
+            if [ -z "$setup" ] || [ -z "$server" ] || [ -z "$client" ]; then
+              echo 'BACKUP_GATE_STOP: isolated restore binaries unavailable'
+              exit 10
+            fi
+            php=/opt/plesk/php/8.3/bin/php
+            "$php" -d display_errors=0 -d log_errors=0 -f /dev/stdin -- "$work" <<'PHP'
+            <?php
+            require getcwd().'/vendor/autoload.php';
+            $app = require getcwd().'/bootstrap/app.php';
+            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+            try {
+                $values = Dotenv\Dotenv::parse(file_get_contents(base_path('.env')));
+                if (filter_var($values['MONITORING_AI_ALLOW_NO_EXPIRATION'] ?? 'false', FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) !== false ||
+                    !config('monitoring.capture.enabled') || config('monitoring.capture.interval_minutes') !== 5 ||
+                    config('monitoring.email.enabled') || $app['db']->table('monitoring_email_settings')->where('enabled', true)->exists()) {
+                    echo 'BACKUP_GATE_STOP: unexpected configuration'.PHP_EOL;
+                    exit(11);
+                }
+                $backup = $app->make(App\Services\CentroBackupService::class)->create('manual');
+                $disk = Illuminate\Support\Facades\Storage::disk('local');
+                if ($backup->status !== 'completed' || !$disk->exists($backup->storage_path) ||
+                    $disk->getVisibility($backup->storage_path) !== 'private' ||
+                    $disk->size($backup->storage_path) !== (int) $backup->size_bytes || $backup->size_bytes <= 0 ||
+                    $backup->tables_count <= 0) {
+                    throw new RuntimeException();
+                }
+                $path = $disk->path($backup->storage_path);
+                $f = fopen($path, 'rb');
+                fseek($f, -min(filesize($path), 4096), SEEK_END);
+                if (!str_contains(stream_get_contents($f), 'Dump completed')) {
+                    throw new RuntimeException();
+                }
+                fclose($f);
+                file_put_contents($argv[1].'/backup-path', $path);
+                file_put_contents($argv[1].'/backup-id', $backup->id);
+                file_put_contents($argv[1].'/sha', hash_file('sha256', $path));
+                echo 'BACKUP_PRIVATE_COMPLETE bytes='.$backup->size_bytes.' tables='.$backup->tables_count.PHP_EOL;
+            } catch (Throwable) {
+                echo 'BACKUP_GATE_STOP: backup or verification failed'.PHP_EOL;
+                exit(12);
+            }
+            PHP
+            mkdir "$work/data"
+            if ! "$setup" --no-defaults --datadir="$work/data" --auth-root-authentication-method=normal --skip-test-db >"$work/init.log" 2>&1; then
+              echo 'BACKUP_GATE_STOP: isolated MariaDB initialization failed'
+              exit 13
+            fi
+            "$server" --no-defaults --datadir="$work/data" --socket="$work/socket" --pid-file="$work/pid" --skip-networking --event-scheduler=OFF --log-error="$work/server.log" >"$work/stdout" 2>&1 &
+            server_pid=$!
+            sql() { "$client" --no-defaults --protocol=SOCKET --socket="$work/socket" -uroot "$@"; }
+            for attempt in $(seq 1 30); do
+              if sql -Nse 'SELECT 1' > /dev/null 2>&1; then break; fi
+              sleep 1
+            done
+            sql -e 'CREATE DATABASE verified_restore CHARACTER SET utf8mb4' 2>"$work/error" || { echo 'BACKUP_GATE_STOP: isolated MariaDB socket unavailable'; exit 14; }
+            if ! sql verified_restore < "$(cat "$work/backup-path")" >"$work/restore.log" 2>&1; then
+              echo 'BACKUP_GATE_STOP: isolated restore failed'
+              exit 15
+            fi
+            "$php" -d display_errors=0 -d log_errors=0 -f /dev/stdin -- "$work" <<'PHP'
+            <?php
+            try {
+                require getcwd().'/vendor/autoload.php';
+                $app = require getcwd().'/bootstrap/app.php';
+                $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+                $work = $argv[1];
+                $restore = new PDO('mysql:unix_socket='.$work.'/socket;dbname=verified_restore', 'root', '');
+                $live = $app['db']->connection()->getPdo();
+                $live->exec('SET TRANSACTION READ ONLY');
+                $live->beginTransaction();
+                try {
+                    foreach (['SELECT migration,batch FROM migrations ORDER BY migration,id',
+                        'SELECT id,expires_at FROM ai_monitoring_connections ORDER BY id',
+                        'SELECT digest,expires_at FROM ai_monitoring_grants ORDER BY digest',
+                        "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() ORDER BY TABLE_NAME"] as $query) {
+                        if ($live->query($query)->fetchAll(PDO::FETCH_NUM) !== $restore->query($query)->fetchAll(PDO::FETCH_NUM)) {
+                            echo 'BACKUP_GATE_STOP: restored metadata or expirations differ from live'.PHP_EOL;
+                            exit(16);
+                        }
+                    }
+                } finally {
+                    $live->rollBack();
+                }
+                $hash = trim(file_get_contents($work.'/sha'));
+                if (!preg_match('/^[a-f0-9]{64}$/D', $hash) || $hash !== hash_file('sha256', file_get_contents($work.'/backup-path'))) {
+                    throw new RuntimeException();
+                }
+                echo 'BACKUP_RESTORE_VERIFIED id='.file_get_contents($work.'/backup-id').' sha256='.$hash.PHP_EOL;
+            } catch (Throwable) {
+                echo 'BACKUP_GATE_STOP: restore verification failed'.PHP_EOL;
+                exit(17);
+            }
             PHP
