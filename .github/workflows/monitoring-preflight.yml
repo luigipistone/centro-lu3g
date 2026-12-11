@@ -1,4 +1,4 @@
-name: Monitoring controlled production release
+name: Monitoring controlled post-deploy verification
 on:
   push:
     branches: [monitoring-controlled-preflight-20261211]
@@ -11,7 +11,7 @@ jobs:
   preflight:
     runs-on: ubuntu-latest
     steps:
-      - name: Recheck database, verify backup and deploy pinned release
+      - name: Smoke test and one scoped acquisition without email
         uses: appleboy/ssh-action@v1.2.2
         with:
           host: ${{ secrets.PLESK_HOST }}
@@ -23,190 +23,120 @@ jobs:
             set -euo pipefail
             cd /var/www/vhosts/lu3g.com/centro.lu3g.com
             PHP=/opt/plesk/php/8.3/bin/php
-            GIT_DIR=/var/www/vhosts/lu3g.com/git/centro-lu3g
-            BASE=4e49d097047ecaf9b757c4190588a0b55b7fe05e
-            RELEASE=3100687990d88496297c6d0871cc7fad79fdcfb8
-            exec 9>/tmp/centro-lu3g-deploy.lock
-            flock -n 9
-            test "$(git -C "$GIT_DIR" rev-parse HEAD)" = "$BASE" || { echo "Unexpected live revision"; exit 10; }
-            test ! -f storage/framework/down || { echo "Existing maintenance mode"; exit 10; }
+            test "$(git -C /var/www/vhosts/lu3g.com/git/centro-lu3g rev-parse HEAD)" = "3100687990d88496297c6d0871cc7fad79fdcfb8"
             temp=$(mktemp -d)
             trap 'rm -rf -- "$temp"' EXIT
-            cat > "$temp/check.php" <<'PHP'
+            cat > "$temp/verify.php" <<'PHP'
             <?php
             require getcwd().'/vendor/autoload.php';
             $app = require getcwd().'/bootstrap/app.php';
-            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-            $expected = json_decode(file_get_contents($argv[1]), true, 512, JSON_THROW_ON_ERROR);
-            $actual = Illuminate\Support\Facades\DB::table('migrations')->pluck('migration')->all();
-            $missing = array_values(array_diff($expected, $actual));
-            $exceptions = ['2026_07_13_000200_create_orchestrator_tables','2026_07_14_000100_separate_orchestrator_analysis_and_workflows','2026_07_14_000200_remove_orchestrator'];
-            $unexpected = array_values(array_diff($actual, $expected, $exceptions));
-            if (count(array_intersect($actual, $exceptions)) !== count($exceptions)) { echo 'Historical exceptions changed unexpectedly'.PHP_EOL; exit(2); }
-            echo 'Applied migrations: '.count($actual).PHP_EOL;
-            if ($missing || $unexpected) {
-                echo 'Pending legacy migrations: '.json_encode($missing).PHP_EOL;
-                echo 'Unexpected applied migrations: '.json_encode($unexpected).PHP_EOL;
-                exit(2);
-            }
-            if (Illuminate\Support\Facades\DB::connection()->getDriverName() !== 'mysql') {
-                echo "Unexpected database driver".PHP_EOL; exit(3);
-            }
-            $v = Illuminate\Support\Facades\DB::selectOne('SELECT VERSION() AS version');
-            echo 'Database version: '.$v->version.PHP_EOL;
-            foreach (['monitoring_capture_states','monitoring_capture_attempts','monitoring_records','monitoring_events','monitoring_email_settings','monitoring_email_deliveries'] as $table) {
-                if (Illuminate\Support\Facades\Schema::hasTable($table)) { echo 'Unexpected existing Monitoring table: '.$table.PHP_EOL; exit(4); }
-            }
-            $env = Dotenv\Dotenv::parse(file_get_contents(getcwd().'/.env'));
-            foreach (['MONITORING_CAPTURE_ENABLED','MONITORING_EMAIL_ENABLED'] as $key) {
-                foreach ([$env[$key] ?? null, getenv($key), $_SERVER[$key] ?? null, $_ENV[$key] ?? null] as $value) {
-                    if (!in_array(strtolower(trim((string)$value)), ['', 'false', '0', '(false)'], true)) { echo 'Unsafe flag: '.$key.PHP_EOL; exit(5); }
+            $app->make(IlluminateContractsConsoleKernel::class)->bootstrap();
+            use IlluminateSupportFacadesDB;
+            use IlluminateSupportFacadesHttp;
+            use IlluminateSupportFacadesArtisan;
+            use AppModelsApiConnection;
+            use AppServicesMonitoringAccess;
+            use AppServicesMonitoringEmail;
+            use AppServicesMonitoringRecords;
+            $stage = 'configuration';
+            $c = null; $token = null; $success = false;
+            try {
+                if (config('monitoring.capture.enabled') !== false || config('monitoring.email.enabled') !== false) throw new RuntimeException();
+                $stage = 'public smoke';
+                $http = fn () => Http::timeout(15)->acceptJson();
+                $login = Http::timeout(15)->get(route('login'));
+                $guide = Http::timeout(15)->get(route('developers.show', ['page'=>'monitoring']));
+                $legacy = Http::timeout(15)->get(route('developers.openapi'));
+                $base = rtrim(config('app.url'), '/');
+                $unauth = $http()->get($base.'/api/v1/monitoring/health');
+                echo 'HTTP login='.$login->status().' guide='.$guide->status().' legacy_openapi='.$legacy->status().' unauth_monitoring='.$unauth->status().PHP_EOL;
+                if (!$login->successful() || !$guide->successful() || !$legacy->successful() || $unauth->status() !== 401) throw new RuntimeException();
+                $stage = 'reference and explicit scope';
+                $user = DB::table('users')->where('email', MonitoringAccess::EMAIL)->where('account_status','active')->first(['id']);
+                if (!$user || MonitoringAccess::role($user->id) !== 'superadmin') throw new RuntimeException();
+                if (ApiConnection::where('kind','general')->whereNull('revoked_at')->where('expires_at','>',now())->whereJsonContains('scopes','monitoring:read')->exists()) throw new RuntimeException();
+                $advertising = DB::table('services')->whereIn(DB::raw('UPPER(name)'), ['ADV','ADS','ADVERTISING','GOOGLE ADS','META ADS'])->select('id');
+                $projects = DB::table('projects')->whereNotNull('client_id')->whereNotIn('status',['archived','completed'])
+                    ->whereIn('client_id',DB::table('clients')->where('active',true)->select('id'))
+                    ->where(fn($q)=>$q->whereNull('service_id')->orWhereNotIn('service_id',$advertising))
+                    ->where(fn($q)=>$q->whereIn('id',DB::table('project_followers')->where('user_id',$user->id)->select('project_id'))
+                        ->orWhereIn('id',DB::table('tasks')->whereIn('id',DB::table('task_assignees')->where('user_id',$user->id)->select('task_id'))->select('project_id')))
+                    ->orderBy('id')->limit(3)->get(['id','client_id']);
+                if ($projects->isEmpty()) throw new RuntimeException();
+                $scope = ['monitoring:read','monitoring:clients:read','monitoring:projects:read','monitoring:tasks:read'];
+                $policy = ['clients'=>['all'=>false,'ids'=>$projects->pluck('client_id')->unique()->values()->all()], 'projects'=>['all'=>false,'ids'=>$projects->pluck('id')->all()], 'users'=>['all'=>false,'ids'=>[$user->id]]];
+                $c = ApiConnection::create(['name'=>'Dotta - Monitoring (anteprima pilota)','kind'=>'general','created_by'=>$user->id,'expires_at'=>now()->addDays(7),'scopes'=>$scope,'access_policy'=>$policy]);
+                $token = $c->createToken('Temporary controlled check',$scope,now()->addMinutes(15));
+                // The token is never written to a file, workflow output, URL or documentation.
+                $auth = fn () => $http()->withToken($token->plainTextToken);
+                $stage = 'authenticated smoke';
+                $health = $auth()->get($base.'/api/v1/monitoring/health');
+                $denied = $auth()->get($base.'/api/v1/clients');
+                $snapshot = $auth()->get($base.'/api/v1/monitoring/snapshot',['limit'=>10]);
+                echo 'HTTP authenticated health='.$health->status().' snapshot='.$snapshot->status().' ordinary_clients='.$denied->status().PHP_EOL;
+                if (!$health->successful() || !$snapshot->successful() || $denied->status() !== 403) throw new RuntimeException();
+                $outside = DB::table('tasks')->whereNotIn('project_id',$policy['projects']['ids'])->value('id');
+                if ($outside) {
+                    $deniedItem = $auth()->get($base.'/api/v1/monitoring/items/tasks/'.$outside);
+                    echo 'HTTP outside scope='.$deniedItem->status().PHP_EOL;
+                    if ($deniedItem->status() !== 404) throw new RuntimeException();
                 }
+                $stage = 'single capture';
+                $queries = 0; $writes = 0; $outsideWrites = 0; $sqlMs = 0.0; $measuring = false;
+                DB::listen(function($q) use (&$queries,&$writes,&$outsideWrites,&$sqlMs,&$measuring) {
+                    if (!$measuring) return;
+                    $queries++; $sqlMs += $q->time;
+                    if (preg_match('/^s*(insert|update|delete|replace)/i',$q->sql)) {
+                        $writes++;
+                        if (!preg_match('/monitoring_[a-z_]+/i',$q->sql)) $outsideWrites++;
+                    }
+                });
+                if (function_exists('memory_reset_peak_usage')) memory_reset_peak_usage();
+                $start = hrtime(true);
+                $measuring = true;
+                $exit = Artisan::call('monitoring:capture');
+                $measuring = false;
+                $elapsed = (hrtime(true)-$start)/1e6;
+                $attempt = DB::table('monitoring_capture_attempts')->where('connection_id',$c->id)->first();
+                $states = DB::table('monitoring_records')->where('connection_id',$c->id)->count();
+                echo 'CAPTURE duration_ms='.round($elapsed,2).' queries='.$queries.' sql_ms='.round($sqlMs,2).' writes='.$writes.' non_monitoring_writes='.$outsideWrites.' records='.$states.' peak_php_mib='.round(memory_get_peak_usage(true)/1048576,2).PHP_EOL;
+                if ($exit!==0 || !$attempt || $attempt->error_code || $outsideWrites || !$states || $elapsed>30000) throw new RuntimeException();
+                $health = $auth()->get($base.'/api/v1/monitoring/health');
+                $events = $auth()->get($base.'/api/v1/monitoring/events');
+                if (!$health->successful() || !$events->successful() || $health->json('data.0.capture_status')!=='ok') throw new RuntimeException();
+                echo 'HTTP post-capture health='.$health->status().' events='.$events->status().PHP_EOL;
+                $stage = 'preview scope and sensitive field checks';
+                $preview = app(MonitoringEmail::class)->preview($c,'snapshot')['data'];
+                $records = app(MonitoringRecords::class);
+                $common = ['entity_type','entity_id','title','client_id','project_id','status','priority','due_at','assigned_to_me','followed_by_me','blocked','blocker_reason','last_activity_at','url','details'];
+                $allowed = [
+                    'clients'=>['id','name','active','website','updated_at'],
+                    'projects'=>['id','name','client_id','status','updated_at','task_counts'],
+                    'tasks'=>['id','title','client_id','project_id','parent_task_id','task_type','status','priority','start_date','due_date','due_time','recurring_enabled','recurring_interval_value','recurring_interval_unit','updated_at','google_cancelled_at','teamleader_cancelled_at','google_starts_at','google_ends_at','teamleader_starts_at','teamleader_ends_at','assignees','followers','dependency_ids','blocker_source'],
+                ];
+                foreach($preview['data'] as $r) {
+                    $m=$r['entity_type'];
+                    if (!isset($allowed[$m]) || array_diff(array_keys($r),$common) || array_diff(array_keys($r['details']),$allowed[$m])) throw new RuntimeException();
+                    if (!$records->query($c,$m)->where('id',$r['entity_id'])->exists()) throw new RuntimeException();
+                    if ($r['client_id'] && !in_array($r['client_id'],$policy['clients']['ids'],true)) throw new RuntimeException();
+                    if ($r['project_id'] && !in_array($r['project_id'],$policy['projects']['ids'],true)) throw new RuntimeException();
+                    foreach(['assignees','followers'] as $k) if (array_diff($r['details'][$k]??[],[$user->id])) throw new RuntimeException();
+                    foreach($r['details']['dependency_ids']??[] as $id) if (!$records->query($c,'tasks')->where('id',$id)->exists()) throw new RuntimeException();
+                    // Detect obvious accidental secrets in free text without emitting the text.
+                    if (preg_match('/(?:passwords*[:=]|bearers+S+|api[_ -]?keys*[:=]|-----BEGIN [A-Z ]*PRIVATE KEY-----|[A-Z0-9._%+-]+@[A-Z0-9.-]+.[A-Z]{2,})/i',(string)$r['title'])) throw new RuntimeException();
+                }
+                if (!$preview['data']) throw new RuntimeException();
+                echo 'Preview verified records='.count($preview['data']).' truncated='.($preview['has_more']?'yes':'no').' scopes=clients,projects,tasks clients='.count($policy['clients']['ids']).' projects='.count($policy['projects']['ids']).' users=1'.PHP_EOL;
+                echo 'Pilot connection ID='.$c->id.' scope and preview ready; no real email delivered'.PHP_EOL;
+                $success=true;
+            } catch(Throwable $e) {
+                echo 'Verification stopped at '.$stage.PHP_EOL;
+            } finally {
+                if ($token) $token->accessToken->delete();
+                if ($c && !$success) $c->update(['revoked_at'=>now()]);
             }
-            echo "Preflight: only the two new Monitoring migrations are pending; both flags disabled".PHP_EOL;
+            if (!$success) exit(20);
+            echo 'Temporary bearer token revoked; pilot configuration remains for admin preview only'.PHP_EOL;
+            echo 'CONTROLLED POST-DEPLOY VERIFICATION COMPLETE'.PHP_EOL;
             PHP
-            cat > "$temp/expected.json" <<'JSON'
-            ["0001_01_01_000000_create_users_table", "0001_01_01_000001_create_cache_table", "0001_01_01_000002_create_jobs_table", "2026_06_10_000100_create_centro_domain_tables", "2026_06_10_000200_create_billing_tables", "2026_06_17_000300_add_archived_at_to_notifications_table", "2026_06_17_000400_localize_existing_timestamps", "2026_06_17_000500_add_position_to_tasks_table", "2026_06_18_000600_add_attendance_profile_fields", "2026_06_18_000700_add_inps_code_to_absence_requests", "2026_06_19_000500_create_push_subscriptions_table", "2026_06_19_000800_add_medical_document_to_absence_requests", "2026_06_19_001000_create_company_documents_tables", "2026_06_19_001100_create_task_dependencies_table", "2026_06_22_000300_create_project_sections_table", "2026_06_22_000400_create_project_workspace_tables", "2026_06_23_000100_create_notification_preferences_table", "2026_06_23_000200_create_password_manager_tables", "2026_06_24_000300_add_sharing_to_password_vaults", "2026_06_24_000400_add_visibility_to_password_vaults", "2026_06_24_001000_add_compromise_cache_to_password_items", "2026_06_25_000100_expand_password_item_url_column", "2026_06_25_000200_add_category_to_company_documents", "2026_06_29_000100_create_company_messages_tables", "2026_06_29_000200_add_employee_code_to_profiles", "2026_06_29_000300_create_project_template_tables", "2026_07_01_000100_expand_project_template_tasks_table", "2026_07_01_000200_add_people_and_relative_dates_to_project_template_tasks", "2026_07_01_000300_add_dependencies_to_project_template_tasks", "2026_07_09_000100_create_admin_modules_tables", "2026_07_09_000200_add_workflow_fields_to_admin_modules", "2026_07_09_000300_add_parent_module_to_admin_modules", "2026_07_13_000100_add_standard_fields_to_admin_modules", "2026_07_14_000100_create_ai_agency_tables", "2026_07_14_000200_add_execution_data_to_ai_agency_steps", "2026_07_14_000300_reset_ai_agency_to_validated_analysis_flow", "2026_07_14_000400_add_pending_output_to_ai_agency_runs", "2026_07_14_000500_reconcile_completed_ai_agency_steps", "2026_07_14_000600_add_runtime_fields_to_ai_agency_steps", "2026_07_17_000100_add_high_usage_indexes", "2026_07_17_000200_add_password_manager_usage_indexes", "2026_07_23_000100_create_wordpress_provisionings_table", "2026_07_23_000200_add_service_and_figma_to_projects_table", "2026_07_23_000300_create_figma_integration", "2026_07_23_000400_add_figma_expiry_and_sync_metadata", "2026_07_24_000100_create_figma_design_systems_table", "2026_09_04_120000_create_dashboard_widget_settings_table", "2026_09_22_000100_add_role_permissions_user_states_and_audit_logs", "2026_09_22_000200_create_account_archive_requests_table", "2026_09_22_000300_expand_employee_profiles", "2026_09_22_000400_add_employee_field_permissions", "2026_09_22_000500_create_employee_dossier_items", "2026_09_22_000600_expand_password_credentials", "2026_09_22_000700_create_password_category_fields", "2026_09_22_000800_create_password_rotation_logs", "2026_09_25_000100_expand_attendance_management", "2026_09_25_000200_add_attendance_holiday_ranges", "2026_09_28_000100_add_document_access_and_message_schedules", "2026_09_28_000200_add_permission_and_state_to_audit_logs", "2026_09_28_000300_link_and_protect_audit_logs", "2026_10_01_000100_add_subtasks_to_project_template_tasks", "2026_10_01_000200_create_sviluppo_web_project_template", "2026_10_02_000100_create_section_availability_table", "2026_10_05_000100_add_manager_workspace_permissions", "2026_10_05_000100_add_personal_details_to_profiles", "2026_10_05_000200_add_employee_organization_options", "2026_10_06_000100_create_company_document_versions", "2026_10_08_000100_mark_existing_company_documents_read", "2026_10_14_000100_create_favorites_tables", "2026_10_14_000100_create_password_vault_user_preferences", "2026_10_14_000200_add_color_to_favorite_folders", "2026_10_14_000300_separate_favorite_groups", "2026_10_14_000400_add_favorite_categories_and_featured", "2026_10_14_000500_import_administration_favorites", "2026_10_14_000600_import_general_favorites", "2026_10_14_000700_add_tools_permission", "2026_10_16_000100_create_video_conversions_table", "2026_10_16_000200_fix_video_conversion_expiry_column", "2026_10_19_000100_add_recurring_attendance_holidays", "2026_10_20_000001_add_active_to_clients_table", "2026_10_20_000100_create_employee_dossier_expiry_reminders", "2026_10_20_000200_create_short_links", "2026_10_22_000000_add_company_phone_to_profiles_table", "2026_10_22_000100_create_inventory_tables", "2026_10_23_000000_remove_billing_tables", "2026_10_23_000100_add_model_path_to_inventory_items", "2026_10_27_000100_add_team_division_to_profiles", "2026_10_27_000200_create_github_settings_table", "2026_10_28_000100_create_airmail_tables", "2026_10_28_000200_add_link_mode_to_airmail_transfers", "2026_10_28_000300_fix_airmail_expiry_column", "2026_10_29_000100_add_absence_revocation_request", "2026_11_05_180000_create_report_sync_structure", "2026_11_05_190000_create_report_settings_table", "2026_11_06_000100_add_report_service_ownership", "2026_11_06_100000_add_report_sync_result", "2026_11_06_110000_add_report_profile_mapping_version", "2026_11_06_120000_remove_unused_client_fields", "2026_11_06_140000_create_drive_attachments_table", "2026_11_06_150000_add_client_hierarchy", "2026_11_09_150000_create_integration_api_tables", "2026_11_09_170000_expand_common_api", "2026_11_09_180000_create_api_write_keys", "2026_11_09_190000_make_api_connection_site_optional", "2026_11_09_200000_fix_api_connection_expiration_column", "2026_11_10_100000_create_google_calendar_integration", "2026_11_11_160000_unify_snow_completion_effect", "2026_11_12_120000_create_teamleader_settings", "2026_11_12_140000_add_teamleader_sync", "2026_11_12_160000_create_gmail_requests", "2026_11_12_180000_add_mail_message_processing", "2026_11_12_190000_create_gmail_ai_usage", "2026_12_01_100000_create_testing_site_settings_table", "2026_12_01_110000_create_testing_site_deletions_table", "2026_12_04_180000_create_smtp_provision_operations_table", "2026_12_04_190000_create_smtp_test_attempts_table"]
-            JSON
-            "$PHP" "$temp/check.php" "$temp/expected.json"
-            cat > "$temp/2026_12_11_000100_create_monitoring_tables.php" <<'MIGRATION'
-            <?php
-            
-            use Illuminate\Database\Migrations\Migration;
-            use Illuminate\Database\Schema\Blueprint;
-            use Illuminate\Support\Facades\Schema;
-            
-            return new class extends Migration {
-                public function up(): void
-                {
-                    Schema::create('monitoring_capture_states', function (Blueprint $t) {
-                        $t->uuid('connection_id')->primary();
-                        $t->string('fingerprint', 64);
-                        $t->uuid('generation');
-                        $t->timestamp('last_success_at')->nullable();
-                    });
-                    Schema::create('monitoring_capture_attempts', function (Blueprint $t) {
-                        $t->uuid('connection_id')->primary();
-                        $t->timestamp('last_attempt_at')->nullable();
-                        $t->string('error_code')->nullable();
-                    });
-                    Schema::create('monitoring_records', function (Blueprint $t) {
-                        $t->uuid('connection_id');
-                        $t->string('module', 40);
-                        $t->string('entity_id', 36);
-                        $t->text('payload');
-                        $t->primary(['connection_id', 'module', 'entity_id']);
-                    });
-                    Schema::create('monitoring_events', function (Blueprint $t) {
-                        $t->bigIncrements('id');
-                        $t->uuid('connection_id')->index();
-                        $t->string('module', 40);
-                        $t->string('entity_id', 36);
-                        $t->string('event_type', 50);
-                        $t->text('changed_fields');
-                        $t->timestamp('changed_at');
-                        $t->index(['connection_id', 'module', 'id']);
-                    });
-                }
-            
-                public function down(): void
-                {
-                    Schema::dropIfExists('monitoring_events');
-                    Schema::dropIfExists('monitoring_capture_attempts');
-                    Schema::dropIfExists('monitoring_records');
-                    Schema::dropIfExists('monitoring_capture_states');
-                }
-            };
-            
-            MIGRATION
-            cat > "$temp/2026_12_11_000200_create_monitoring_email_tables.php" <<'MIGRATION'
-            <?php
-            
-            use Illuminate\Database\Migrations\Migration;
-            use Illuminate\Database\Schema\Blueprint;
-            use Illuminate\Support\Facades\Schema;
-            
-            return new class extends Migration {
-                public function up(): void
-                {
-                    Schema::create('monitoring_email_settings', function (Blueprint $t) {
-                        $t->uuid('connection_id')->primary();
-                        $t->boolean('enabled')->default(false);
-                        $t->timestamps();
-                    });
-                    Schema::create('monitoring_email_deliveries', function (Blueprint $t) {
-                        $t->uuid('connection_id');
-                        $t->string('kind', 20);
-                        $t->string('fingerprint', 64);
-                        $t->string('dedupe_key', 100)->nullable();
-                        $t->unsignedBigInteger('last_event_id')->default(0);
-                        $t->timestamp('last_attempt_at')->nullable();
-                        $t->timestamp('last_success_at')->nullable();
-                        $t->string('error_code')->nullable();
-                        $t->primary(['connection_id', 'kind']);
-                    });
-                }
-            
-                public function down(): void
-                {
-                    Schema::dropIfExists('monitoring_email_deliveries');
-                    Schema::dropIfExists('monitoring_email_settings');
-                }
-            };
-            
-            MIGRATION
-            "$PHP" artisan migrate --pretend --force --realpath --path="$temp" --no-interaction
-            cat > "$temp/backup.php" <<'PHP'
-            <?php
-            require getcwd().'/vendor/autoload.php';
-            $app = require getcwd().'/bootstrap/app.php';
-            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-            $backup = Illuminate\Support\Facades\DB::table('backup_runs')->where('id', '52ef2b21-1c56-4d11-a874-827f982488da')->first();
-            $disk = Illuminate\Support\Facades\Storage::disk('local');
-            if (!$backup || $backup->status !== 'completed' || !$disk->exists($backup->storage_path) ||
-                $disk->size($backup->storage_path) !== 28470325 ||
-                hash_file('sha256', $disk->path($backup->storage_path)) !== 'f443b70432a7fa02b57c35e94e4a1af8076de044c931368c6fa5ce891ed3a8dd' ||
-                $disk->getVisibility($backup->storage_path) !== 'private') {
-                echo 'Verified backup no longer matches'.PHP_EOL; exit(11);
-            }
-            echo 'Verified backup confirmed'.PHP_EOL;
-            PHP
-            "$PHP" "$temp/backup.php"
-            git -C "$GIT_DIR" show "$BASE":scripts/deploy-production.sh > "$temp/deploy-original.sh"
-            cmp -s "$temp/deploy-original.sh" scripts/deploy-production.sh || { echo "Unexpected live deployment script"; exit 12; }
-            cat > "$temp/prepare.php" <<'PHP'
-            <?php
-            $script = file_get_contents($argv[1]);
-            $fetch = 'git -C "$GIT_DIR" fetch origin "+refs/heads/${BRANCH}:refs/heads/${BRANCH}"';
-            $migration = '"$PHP_BIN" artisan migrate --force';
-            if (substr_count($script, $fetch) !== 1 || substr_count($script, $migration) !== 1) { echo "Unexpected script structure".PHP_EOL; exit(12); }
-            $script = str_replace($fetch, $fetch."\n".'    test "$(git -C "$GIT_DIR" rev-parse "$BRANCH")" = "$MONITORING_EXPECTED_RELEASE" || { log "Unexpected release revision"; return 1; }', $script);
-            $script = str_replace($migration, '"$PHP_BIN" "$MONITORING_PREFLIGHT_CHECK" "$MONITORING_EXPECTED_MIGRATIONS"'."\n".'    "$PHP_BIN" artisan migrate --force --path=database/migrations/2026_12_11_000100_create_monitoring_tables.php --path=database/migrations/2026_12_11_000200_create_monitoring_email_tables.php --no-interaction', $script);
-            file_put_contents($argv[2], $script);
-            PHP
-            "$PHP" "$temp/prepare.php" "$temp/deploy-original.sh" "$temp/deploy-controlled.sh"
-            export CENTRO_LU3G_DEPLOY_LOCKED=1
-            export DEPLOY_BRANCH=monitoring-controlled-release-20261211
-            export MONITORING_EXPECTED_RELEASE="$RELEASE"
-            export MONITORING_PREFLIGHT_CHECK="$temp/check.php"
-            export MONITORING_EXPECTED_MIGRATIONS="$temp/expected.json"
-            bash "$temp/deploy-controlled.sh"
-            cat > "$temp/post.php" <<'PHP'
-            <?php
-            require getcwd().'/vendor/autoload.php';
-            $app = require getcwd().'/bootstrap/app.php';
-            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-            $expected = json_decode(file_get_contents($argv[1]), true, 512, JSON_THROW_ON_ERROR);
-            $expected = array_merge($expected, ['2026_07_13_000200_create_orchestrator_tables','2026_07_14_000100_separate_orchestrator_analysis_and_workflows','2026_07_14_000200_remove_orchestrator','2026_12_11_000100_create_monitoring_tables','2026_12_11_000200_create_monitoring_email_tables']);
-            $actual = Illuminate\Support\Facades\DB::table('migrations')->pluck('migration')->all();
-            if (count($actual) !== count($expected) || array_diff($actual,$expected) || array_diff($expected,$actual)) { echo 'Unexpected post-deploy migration history'.PHP_EOL; exit(13); }
-            foreach (['monitoring_capture_states','monitoring_capture_attempts','monitoring_records','monitoring_events','monitoring_email_settings','monitoring_email_deliveries'] as $table) {
-                if (!Illuminate\Support\Facades\Schema::hasTable($table)) { echo 'Missing Monitoring table'.PHP_EOL; exit(13); }
-            }
-            if (config('monitoring.capture.enabled') !== false || config('monitoring.email.enabled') !== false || config('monitoring.capture.interval_minutes') !== 5) { echo 'Unsafe effective monitoring configuration'.PHP_EOL; exit(13); }
-            echo 'Post-deploy verified: 121 migrations, six new tables, both flags false, interval five minutes'.PHP_EOL;
-            PHP
-            "$PHP" "$temp/post.php" "$temp/expected.json"
-            test "$(git -C "$GIT_DIR" rev-parse HEAD)" = "$RELEASE" || { echo "Unexpected live revision after deployment"; exit 14; }
-            "$PHP" artisan route:list --path=api/v1/monitoring --no-interaction
-            echo "CONTROLLED RELEASE COMPLETE"
+            "$PHP" "$temp/verify.php"
