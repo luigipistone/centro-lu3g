@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\AiMonitoringAccess;
 use App\Services\MonitoringAccess;
+use App\Services\MonitoringBrowserRemember;
 use App\Services\MonitoringRecords;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -89,9 +90,17 @@ class AiMonitoringController extends Controller
         return $r->getBaseUrl().'/monitoring/ai/agents/'.$id;
     }
 
+    private function renewBrowser(Request $r, string $connection): void
+    {
+        if(!$r->cookie(MonitoringBrowserRemember::AI_COOKIE))return;
+        try{$this->access->browserContext($r);}
+        catch(HttpExceptionInterface $e){if($e->getStatusCode()===401)app(MonitoringBrowserRemember::class)->restore($r,false,$connection);}
+    }
+
     public function portal(Request $r, string $connection)
     {
         $this->secure($r);
+        $this->renewBrowser($r,$connection);
         try {
             [$c,$user] = $this->access->browserContext($r);
         } catch (HttpExceptionInterface) {
@@ -110,9 +119,15 @@ class AiMonitoringController extends Controller
         if (! $c || ! is_string($password) || strlen($password) > 72 || ! Hash::check($password, $row->password_hash)) {
             return $this->page('monitoring-dotta', ['mode' => 'login', 'aiConnection' => $connection, 'message' => 'Accesso non valido.'], 401);
         }
+        app(MonitoringBrowserRemember::class)->forget($r,false,$connection);
         $old = $this->access->grant($r->cookie(AiMonitoringAccess::COOKIE), 'browser');
         if ($old && $old->connection_id === $connection) {
             DB::table('ai_monitoring_grants')->where('digest', $old->digest)->delete();
+        }
+        if(in_array($r->request->get('remember_agent'),[true,1,'1'],true)){
+            app(MonitoringBrowserRemember::class)->start($r,false,$c,$this->access->fingerprint($c));
+            $this->access->log($c,'browser','login',200);
+            return redirect()->route('monitoring.ai.portal',$connection)->withHeaders(self::headers());
         }
         $secret = $this->access->issue($c, 'browser', 480, null, null, ['last_seen' => now()->timestamp]);
         $this->access->log($c, 'browser', 'login', 200);
@@ -123,6 +138,7 @@ class AiMonitoringController extends Controller
     public function logout(Request $r, string $connection)
     {
         $this->secure($r);
+        app(MonitoringBrowserRemember::class)->forget($r,false,$connection);
         $old = $this->access->grant($r->cookie(AiMonitoringAccess::COOKIE), 'browser');
         if ($old && $old->connection_id === $connection) {
             DB::table('ai_monitoring_grants')->where('digest', $old->digest)->delete();
@@ -134,6 +150,7 @@ class AiMonitoringController extends Controller
     public function data(Request $r, MonitoringController $monitoring, string $connection, string $endpoint, ?string $type = null, ?string $id = null)
     {
         $this->secure($r);
+        $this->renewBrowser($r,$connection);
         try {
             [$c] = $this->access->browserContext($r);
         } catch (HttpExceptionInterface) {

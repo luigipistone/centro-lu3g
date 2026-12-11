@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\MonitoringAccess;
+use App\Services\MonitoringBrowserRemember;
 use App\Services\MonitoringDottaAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -36,9 +37,19 @@ class MonitoringDottaController extends Controller
         return $r->getBaseUrl().'/monitoring/dotta';
     }
 
+    private function renewBrowser(Request $r): void
+    {
+        if(!$r->cookie(MonitoringBrowserRemember::DOTTA_COOKIE))return;
+        try{$this->access->context($r);}
+        catch(HttpExceptionInterface $e){
+            if($e->getStatusCode()===401 && ($id=config('monitoring.dotta.connection_id'))) app(MonitoringBrowserRemember::class)->restore($r,true,$id);
+        }
+    }
+
     public function index(Request $r)
     {
         $this->secure($r);
+        $this->renewBrowser($r);
         try { [$c, $user] = $this->access->context($r); }
         catch (HttpExceptionInterface $e) {
             if ($e->getStatusCode() !== 401) throw $e;
@@ -57,6 +68,16 @@ class MonitoringDottaController extends Controller
         $id = is_string($password) && strlen($password) <= 72 ? $this->access->login($r, $password) : null;
         if (!$id) return $this->page('login', ['message' => 'Accesso non valido o non configurato.'], 401);
         RateLimiter::clear($key);
+        $identity=$this->access->rememberIdentity();
+        if($identity){
+            app(MonitoringBrowserRemember::class)->forget($r,true,$identity[0]->id);
+            if(in_array($r->request->get('remember_agent'),[true,1,'1'],true)){
+                if(!hash_equals($identity[1],(string)$r->attributes->get('dotta_login_fingerprint')))return $this->page('login',['message'=>'Accesso non valido.'],401);
+                \Illuminate\Support\Facades\Cache::forget('monitoring:dotta:'.hash('sha256',$id));
+                app(MonitoringBrowserRemember::class)->start($r,true,$identity[0],$identity[1]);
+                return redirect()->route('monitoring.dotta.index')->withHeaders($this->headers());
+            }
+        }
         return redirect()->route('monitoring.dotta.index')->withHeaders($this->headers())->cookie(MonitoringDottaAccess::COOKIE, $id, MonitoringDottaAccess::ABSOLUTE, $this->cookiePath($r), null, true, true, false, 'strict');
     }
 
@@ -64,12 +85,14 @@ class MonitoringDottaController extends Controller
     {
         $this->secure($r);
         $this->access->logout($r);
+        if($id=config('monitoring.dotta.connection_id'))app(MonitoringBrowserRemember::class)->forget($r,true,$id);
         return redirect()->route('monitoring.dotta.index')->withHeaders($this->headers())->withCookie(cookie()->forget(MonitoringDottaAccess::COOKIE, $this->cookiePath($r)));
     }
 
     public function data(Request $r, MonitoringController $monitoring, string $endpoint, ?string $type = null, ?string $id = null)
     {
         $this->secure($r);
+        $this->renewBrowser($r);
         try {
             $response = match ($endpoint) {
                 'snapshot' => $monitoring->snapshot($r),
@@ -78,6 +101,7 @@ class MonitoringDottaController extends Controller
                 'items' => $monitoring->item($r, $type, $id),
                 default => abort(404),
             };
+            if($r->cookie(MonitoringBrowserRemember::DOTTA_COOKIE))$this->access->context($r);
             return $response->withHeaders($this->headers());
         } catch (\Illuminate\Validation\ValidationException) {
             return response()->json(['error' => 'Parametri non validi.'], 422, $this->headers());

@@ -21,6 +21,7 @@
 <form method="post" action="{{ $portalLogin }}" class="monitoring-stack">
 @csrf
 <label class="monitoring-label">Password agente<input class="form-control" name="password" type="password" required maxlength="72" autocomplete="current-password" autofocus></label>
+<label class="monitoring-check"><input type="checkbox" name="remember_agent" value="1"> <span><strong>Ricorda agente fino a revoca</strong><span class="block monitoring-muted text-xs">Rinnovo automatico della sessione breve fino alla revoca o alla scadenza della connessione. Usa solo su un browser fidato.</span></span></label>
 <button type="submit" class="btn btn-primary">Accedi al monitoraggio</button>
 </form>
 </section>

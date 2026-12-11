@@ -226,3 +226,22 @@ Revoca, modifica della connessione/permessi o disattivazione invalidano il
 grant. Le autorizzazioni già emesse non cambiano: occorre un nuovo consenso
 per scegliere l'opzione. Nessuna migrazione o modifica alle sessioni web
 ordinarie, al portale Dotta o alle sessioni browser Monitoring.
+
+### Ricorda agente nel browser (incluso Dotta)
+
+L'opzione esplicita, non preselezionata, è disponibile anche nel login
+privato browser. È distinta dal consenso OAuth e dalle sessioni ordinarie
+Centro. Due cookie dedicati, cifrati dal middleware Laravel, Secure,
+HttpOnly, SameSite Strict e limitati al percorso del singolo portale:
+un accesso massimo 10 minuti e una credenziale persistente di rinnovo.
+Il browser può rinnovarsi automaticamente sia all'apertura del portale sia
+durante una lettura, fino a revoca o alla scadenza configurata. La credenziale
+persistente non è mai esposta a JavaScript o URL, è memorizzata solo come
+digest server-side e ruotata in transazione a uso singolo; un replay revoca
+la famiglia. Per Dotta il controllo include versione del file credenziale,
+connessione, utente di riferimento, proprietario e permessi effettivi.
+Il logout del portale revoca la famiglia corrente; la revoca della connessione,
+la rotazione della credenziale o i cambi di permesso invalidano gli accessi.
+I browser non ricordati mantengono il comportamento preesistente.
+Nessuna nuova tabella o migrazione: tipi di grant browser dedicati nella
+tabella Monitoring esistente. Nessun cambiamento a sessioni Centro o OAuth.

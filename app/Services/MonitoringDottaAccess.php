@@ -46,6 +46,7 @@ class MonitoringDottaAccess
             chmod($temp, 0600);
             $value = json_encode(['connection_id' => $c->id, 'hash' => Hash::make($password), 'version' => bin2hex(random_bytes(32))], JSON_THROW_ON_ERROR);
             if (file_put_contents($temp, $value, LOCK_EX) === false || !rename($temp, $this->path())) throw new \RuntimeException('Portal storage unavailable.');
+            app(MonitoringBrowserRemember::class)->revokeDotta($c->id);
         } finally {
             if (is_file($temp)) unlink($temp);
         }
@@ -53,7 +54,9 @@ class MonitoringDottaAccess
 
     public function revoke(): void
     {
+        $credential=$this->credential();
         if (is_file($this->path()) && !unlink($this->path())) throw new \RuntimeException('Portal storage unavailable.');
+        if($credential)app(MonitoringBrowserRemember::class)->revokeDotta($credential['connection_id']);
     }
 
     private function referenceUser(): ?string
@@ -62,12 +65,26 @@ class MonitoringDottaAccess
         return $user && MonitoringAccess::role($user) ? $user : null;
     }
 
+    public function rememberIdentity(): ?array
+    {
+        $c=$this->connection();$credential=$this->credential();$user=$this->referenceUser();
+        if(!$c||!$user||!$credential||$credential['connection_id']!==$c->id)return null;
+        return [$c,$this->rememberFingerprint($c,$credential,$user),$user];
+    }
+
+    private function rememberFingerprint(ApiConnection $c,array $credential,string $user): string
+    {
+        $access=app(AiMonitoringAccess::class);
+        return hash('sha256',json_encode([MonitoringCapture::fingerprint($c,$user),$credential['version'],$access->permissionFingerprint($user),$access->permissionFingerprint($c->created_by)]));
+    }
+
     public function login(Request $r, string $password): ?string
     {
         $c = $this->connection();
         $credential = $this->credential();
         $user = $this->referenceUser();
         if (!$c || !$user || !$credential || $credential['connection_id'] !== $c->id || !Hash::check($password, $credential['hash'])) return null;
+        if(in_array($r->request->get('remember_agent'),[true,1,'1'],true))$r->attributes->set('dotta_login_fingerprint',$this->rememberFingerprint($c,$credential,$user));
         $this->logout($r);
         $id = bin2hex(random_bytes(32));
         Cache::put('monitoring:dotta:'.hash('sha256', $id), [
@@ -81,6 +98,8 @@ class MonitoringDottaAccess
     public function context(Request $r): array
     {
         abort_unless($r->isSecure() || app()->environment('local', 'testing'), 403);
+        $remembered=app(MonitoringBrowserRemember::class)->dottaShort($r);
+        if($remembered)return $remembered;
         $id = $r->cookie(self::COOKIE);
         abort_unless(is_string($id) && preg_match('/^[a-f0-9]{64}$/D', $id), 401);
         $key = 'monitoring:dotta:'.hash('sha256', $id);

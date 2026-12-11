@@ -151,4 +151,46 @@ class MonitoringDottaTest extends TestCase
         $this->post($base.'/login', ['password' => self::PASSWORD])->assertUnauthorized();
     }
 
+    public function test_remembered_dotta_browser_renews_and_revokes_without_ordinary_login(): void
+    {
+        [$owner,$c]=$this->fixture();
+        $base='/monitoring/dotta';$remember=\App\Services\MonitoringBrowserRemember::DOTTA_COOKIE;
+        $this->get($base)->assertOk()->assertSee('Ricorda agente fino a revoca');
+        $login=$this->post($base.'/login',['password'=>self::PASSWORD,'remember_agent'=>'1'])->assertRedirect();
+        $persistent=$login->getCookie($remember);$short=$login->getCookie(MonitoringDottaAccess::COOKIE);
+        $this->assertNotNull($persistent);$this->assertNotNull($short);
+        $this->assertTrue($persistent->isSecure());$this->assertTrue($persistent->isHttpOnly());$this->assertSame('strict',$persistent->getSameSite());
+        $this->assertSame($base,$persistent->getPath());
+        $old=$persistent->getValue();$oldShort=$short->getValue();
+        $this->withCredentials()->withCookie($remember,$old)->withCookie(MonitoringDottaAccess::COOKIE,$oldShort);
+        $this->getJson($base.'/data/snapshot')->assertOk();
+        $this->get('/dashboard')->assertRedirect(route('login'));
+        $this->travel(11)->minutes();
+        $this->withCookie(MonitoringDottaAccess::COOKIE,''); // Reopened browser, only persistent credential.
+        $renew=$this->getJson($base.'/data/snapshot')->assertOk();
+        $new=$renew->getCookie($remember)->getValue();$newShort=$renew->getCookie(MonitoringDottaAccess::COOKIE)->getValue();
+        $this->assertNotSame($old,$new);$this->assertNotSame($oldShort,$newShort);
+        $this->withCookie($remember,$new)->withCookie(MonitoringDottaAccess::COOKIE,$newShort);
+        $this->getJson($base.'/data/health')->assertOk();
+        $this->post($base.'/logout')->assertRedirect();
+        $this->getJson($base.'/data/health')->assertUnauthorized();
+        $login=$this->post($base.'/login',['password'=>self::PASSWORD,'remember_agent'=>1])->assertRedirect();
+        $this->withCookie($remember,$login->getCookie($remember)->getValue())->withCookie(MonitoringDottaAccess::COOKIE,$login->getCookie(MonitoringDottaAccess::COOKIE)->getValue());
+        // Password rotation revokes both remembered and short Dotta grants.
+        app(MonitoringDottaAccess::class)->configure($c,'Another synthetic Dotta password');
+        $this->getJson($base.'/data/snapshot')->assertUnauthorized();
+        $this->assertDatabaseMissing('ai_monitoring_grants',['connection_id'=>$c->id,'kind'=>'dotta_remember']);
+    }
+
+    public function test_remembered_dotta_connection_revocation_invalidates_both_cookies(): void
+    {
+        [$owner,$c]=$this->fixture();
+        $base='/monitoring/dotta';$remember=\App\Services\MonitoringBrowserRemember::DOTTA_COOKIE;
+        $login=$this->post($base.'/login',['password'=>self::PASSWORD,'remember_agent'=>'1'])->assertRedirect();
+        $this->withCredentials()->withCookie($remember,$login->getCookie($remember)->getValue())->withCookie(MonitoringDottaAccess::COOKIE,$login->getCookie(MonitoringDottaAccess::COOKIE)->getValue());
+        $c->update(['revoked_at'=>now()]);
+        $this->getJson($base.'/data/snapshot')->assertUnauthorized();
+        $this->get($base)->assertOk()->assertSee('Accesso privato');
+    }
+
 }

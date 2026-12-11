@@ -321,4 +321,54 @@ class AiMonitoringTest extends TestCase
         $this->postJson('/monitoring/ai/oauth/token',array_replace($refresh,['refresh_token'=>$token['refresh_token']]))->assertStatus(400);
     }
 
+    public function test_remembered_browser_rotates_short_session_and_replay_revokes_family(): void
+    {
+        [$owner,$other]=$this->fixture();
+        $id=$this->create($owner,'Browser remember',['clients']);
+        $otherId=$this->create($owner,'Other agent',['clients']);
+        $this->guest();
+        $base="/monitoring/ai/agents/$id";
+        $remember=\App\Services\MonitoringBrowserRemember::AI_COOKIE;
+        $this->get($base)->assertOk()->assertSee('Ricorda agente fino a revoca');
+        $login=$this->post($base.'/login',['password'=>self::PASSWORD,'remember_agent'=>'1'])->assertRedirect();
+        $cookie=$login->getCookie(AiMonitoringAccess::COOKIE);
+        $persistent=$login->getCookie($remember);
+        $this->assertNotNull($cookie);$this->assertNotNull($persistent);
+        $this->assertTrue($persistent->isSecure());$this->assertTrue($persistent->isHttpOnly());$this->assertSame('strict',$persistent->getSameSite());
+        $this->assertSame($base,$persistent->getPath());
+        $old=$persistent->getValue();$short=$cookie->getValue();
+        $this->withCredentials()->withCookie(AiMonitoringAccess::COOKIE,$short)->withCookie($remember,$old);
+        $this->getJson($base.'/data/snapshot')->assertOk();
+        $this->getJson("/monitoring/ai/agents/$otherId/data/snapshot")->assertUnauthorized();
+        $this->get('/dashboard')->assertRedirect(route('login'));
+        $this->travel(11)->minutes();
+        $renew=$this->getJson($base.'/data/snapshot')->assertOk();
+        $new=$renew->getCookie($remember)->getValue();$newShort=$renew->getCookie(AiMonitoringAccess::COOKIE)->getValue();
+        $this->assertNotSame($old,$new);$this->assertNotSame($short,$newShort);
+        $this->assertDatabaseMissing('ai_monitoring_grants',['digest'=>hash('sha256',$short)]);
+        // Replay of consumed persistent credential with expired short cookie.
+        $this->getJson($base.'/data/snapshot')->assertUnauthorized();
+        $this->withCookie($remember,$new)->withCookie(AiMonitoringAccess::COOKIE,$newShort);
+        $this->getJson($base.'/data/snapshot')->assertUnauthorized();
+    }
+
+    public function test_remembered_browser_logout_permission_change_and_opt_in(): void
+    {
+        [$owner]=$this->fixture();
+        $id=$this->create($owner,'Browser remembered',['clients']);
+        $this->guest();
+        $base="/monitoring/ai/agents/$id";$remember=\App\Services\MonitoringBrowserRemember::AI_COOKIE;
+        $login=$this->post($base.'/login?remember_agent=1',['password'=>self::PASSWORD])->assertRedirect();
+        $this->assertDatabaseMissing('ai_monitoring_grants',['connection_id'=>$id,'kind'=>'browser_remember']);
+        $login=$this->post($base.'/login',['password'=>self::PASSWORD,'remember_agent'=>1])->assertRedirect();
+        $persistent=$login->getCookie($remember)->getValue();$short=$login->getCookie(AiMonitoringAccess::COOKIE)->getValue();
+        $this->withCredentials()->withCookie($remember,$persistent)->withCookie(AiMonitoringAccess::COOKIE,$short);
+        $this->post($base.'/logout')->assertRedirect();
+        $this->getJson($base.'/data/health')->assertUnauthorized();
+        $login=$this->post($base.'/login',['password'=>self::PASSWORD,'remember_agent'=>1])->assertRedirect();
+        $this->withCookie($remember,$login->getCookie($remember)->getValue())->withCookie(AiMonitoringAccess::COOKIE,$login->getCookie(AiMonitoringAccess::COOKIE)->getValue());
+        DB::table('role_permissions')->where('role','editor')->where('permission','clients.view')->update(['allowed'=>false]);
+        $this->getJson($base.'/data/health')->assertUnauthorized();
+    }
+
 }
