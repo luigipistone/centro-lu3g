@@ -1,4 +1,4 @@
-name: AI Monitoring production backup and preflight
+name: Controlled AI Monitoring expiration deployment
 on:
   push:
     branches: [monitoring-controlled-preflight-20261211]
@@ -12,18 +12,27 @@ jobs:
   preflight:
     runs-on: ubuntu-latest
     steps:
-      - name: Compare live migration metadata with candidate
+      - name: Verify backup and deploy exact Monitoring candidate
         uses: appleboy/ssh-action@v1.2.2
         with:
           host: ${{ secrets.PLESK_HOST }}
           username: ${{ secrets.PLESK_USER }}
           key: ${{ secrets.PLESK_SSH_KEY }}
           port: 22
-          command_timeout: 12m
+          command_timeout: 20m
           script: |
             set -eu
             cd /var/www/vhosts/lu3g.com/centro.lu3g.com
-            /opt/plesk/php/8.3/bin/php -d display_errors=0 -d log_errors=0 <<'PHP'
+            umask 077
+            exec 9>/tmp/centro-lu3g-deploy.lock
+            flock -n 9
+            work=$(mktemp -d /tmp/centro-rel.XXXXXX)
+            trap 'rm -rf -- "$work"' EXIT
+            git_dir=/var/www/vhosts/lu3g.com/git/centro-lu3g
+            base=266e9cdb304df2606351299bb01aa5612f29703a
+            test "$(git -C "$git_dir" rev-parse HEAD)" = "$base"
+            php=/opt/plesk/php/8.3/bin/php
+            cat > "$work/preflight.php" <<'PHP'
             <?php
             $candidateSha = '4088d6a6127cc1500581c4be8bf8feb6fb728304';
             $expected = explode("\n", <<<'MANIFEST'
@@ -212,121 +221,108 @@ jobs:
             }
             echo 'PREFLIGHT_OK: only the expected Monitoring migration is pending'.PHP_EOL;
             PHP
-            umask 077
-            exec 9>/tmp/centro-lu3g-deploy.lock
-            flock -n 9
-            base=266e9cdb304df2606351299bb01aa5612f29703a
-            test "$(git -C /var/www/vhosts/lu3g.com/git/centro-lu3g rev-parse HEAD)" = "$base"
-            work=$(mktemp -d /tmp/centro-bk.XXXXXX)
-            server_pid=
-            cleanup() {
-              if [ -n "$server_pid" ]; then kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; fi
-              rm -rf -- "$work"
-            }
-            trap cleanup EXIT
-            php=/opt/plesk/php/8.3/bin/php
-            "$php" -d display_errors=0 -d log_errors=0 -f /dev/stdin -- "$work" <<'PHP'
+            "$php" "$work/preflight.php"
+            cat > "$work/gate.php" <<'PHP'
             <?php
-            require getcwd().'/vendor/autoload.php';
-            $app = require getcwd().'/bootstrap/app.php';
-            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-            try {
-                $values = Dotenv\Dotenv::parse(file_get_contents(base_path('.env')));
-                if (filter_var($values['MONITORING_AI_ALLOW_NO_EXPIRATION'] ?? 'false', FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) !== false ||
-                    !config('monitoring.capture.enabled') || config('monitoring.capture.interval_minutes') !== 5 ||
-                    config('monitoring.email.enabled') || $app['db']->table('monitoring_email_settings')->where('enabled', true)->exists()) {
-                    echo 'BACKUP_GATE_STOP: unexpected configuration'.PHP_EOL;
-                    exit(11);
-                }
-                $backup = $app->make(App\Services\CentroBackupService::class)->create('manual');
-                $disk = Illuminate\Support\Facades\Storage::disk('local');
-                if ($backup->status !== 'completed' || !$disk->exists($backup->storage_path) ||
-                    $disk->getVisibility($backup->storage_path) !== 'private' ||
-                    $disk->size($backup->storage_path) !== (int) $backup->size_bytes || $backup->size_bytes <= 0 ||
-                    $backup->tables_count <= 0) {
-                    throw new RuntimeException();
-                }
-                $path = $disk->path($backup->storage_path);
-                $f = fopen($path, 'rb');
-                fseek($f, -min(filesize($path), 4096), SEEK_END);
-                if (!str_contains(stream_get_contents($f), 'Dump completed')) {
-                    throw new RuntimeException();
-                }
-                fclose($f);
-                file_put_contents($argv[1].'/backup-path', $path);
-                file_put_contents($argv[1].'/backup-id', $backup->id);
-                file_put_contents($argv[1].'/sha', hash_file('sha256', $path));
-                echo 'BACKUP_PRIVATE_COMPLETE bytes='.$backup->size_bytes.' tables='.$backup->tables_count.PHP_EOL;
-            } catch (Throwable) {
-                echo 'BACKUP_GATE_STOP: backup or verification failed'.PHP_EOL;
-                exit(12);
-            }
-            PHP
-            pick_binary() {
-              for dir in /usr/bin /usr/sbin /usr/local/bin /usr/local/sbin /usr/libexec /opt/plesk/mysql/bin /opt/plesk/mysql/sbin; do
-                for name in "$@"; do
-                  if [ -x "$dir/$name" ]; then printf '%s\n' "$dir/$name"; return 0; fi
-                done
-              done
-              for name in "$@"; do if command -v "$name"; then return 0; fi; done
-              return 1
-            }
-            setup=$(pick_binary mariadb-install-db mysql_install_db || true)
-            server=$(pick_binary mariadbd mysqld || true)
-            client=$(pick_binary mariadb mysql || true)
-            if [ -z "$setup" ] || [ -z "$server" ] || [ -z "$client" ]; then
-              echo "RESTORE_COMPONENTS installer=${setup:+available} server=${server:+available} client=${client:+available}"
-              echo 'BACKUP_GATE_STOP: isolated restore binaries unavailable'
-              exit 10
-            fi
-            mkdir "$work/data"
-            if ! "$setup" --no-defaults --datadir="$work/data" --auth-root-authentication-method=normal --skip-test-db >"$work/init.log" 2>&1; then
-              echo 'BACKUP_GATE_STOP: isolated MariaDB initialization failed'
-              exit 13
-            fi
-            "$server" --no-defaults --datadir="$work/data" --socket="$work/socket" --pid-file="$work/pid" --skip-networking --event-scheduler=OFF --log-error="$work/server.log" >"$work/stdout" 2>&1 &
-            server_pid=$!
-            sql() { "$client" --no-defaults --protocol=SOCKET --socket="$work/socket" -uroot "$@"; }
-            for attempt in $(seq 1 30); do
-              if sql -Nse 'SELECT 1' > /dev/null 2>&1; then break; fi
-              sleep 1
-            done
-            sql -e 'CREATE DATABASE verified_restore CHARACTER SET utf8mb4' 2>"$work/error" || { echo 'BACKUP_GATE_STOP: isolated MariaDB socket unavailable'; exit 14; }
-            if ! sql verified_restore < "$(cat "$work/backup-path")" >"$work/restore.log" 2>&1; then
-              echo 'BACKUP_GATE_STOP: isolated restore failed'
-              exit 15
-            fi
-            "$php" -d display_errors=0 -d log_errors=0 -f /dev/stdin -- "$work" <<'PHP'
-            <?php
+            $phase = $argv[1];
+            $work = $argv[2];
             try {
                 require getcwd().'/vendor/autoload.php';
                 $app = require getcwd().'/bootstrap/app.php';
                 $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-                $work = $argv[1];
-                $restore = new PDO('mysql:unix_socket='.$work.'/socket;dbname=verified_restore', 'root', '');
-                $live = $app['db']->connection()->getPdo();
-                $live->exec('SET TRANSACTION READ ONLY');
-                $live->beginTransaction();
+                $db = $app['db']->connection();
+                $values = Dotenv\Dotenv::parse(file_get_contents(base_path('.env')));
+                if (filter_var($values['MONITORING_AI_ALLOW_NO_EXPIRATION'] ?? 'false', FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) !== false ||
+                    !config('monitoring.capture.enabled') || config('monitoring.capture.interval_minutes') !== 5 ||
+                    config('monitoring.email.enabled') || $db->table('monitoring_email_settings')->where('enabled', true)->exists()) {
+                    throw new RuntimeException('configuration');
+                }
+                $db->statement('SET TRANSACTION READ ONLY');
+                $db->beginTransaction();
                 try {
-                    foreach (['SELECT migration,batch FROM migrations ORDER BY migration,id',
-                        'SELECT id,expires_at FROM ai_monitoring_connections ORDER BY id',
-                        'SELECT digest,expires_at FROM ai_monitoring_grants ORDER BY digest',
-                        "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() ORDER BY TABLE_NAME"] as $query) {
-                        if ($live->query($query)->fetchAll(PDO::FETCH_NUM) !== $restore->query($query)->fetchAll(PDO::FETCH_NUM)) {
-                            echo 'BACKUP_GATE_STOP: restored metadata or expirations differ from live'.PHP_EOL;
-                            exit(16);
+                    $backup = $db->table('backup_runs')->where('id', '021537c2-dc4d-4bc0-b95b-accafa561a83')->first();
+                    $disk = Illuminate\Support\Facades\Storage::disk('local');
+                    if (!$backup || $backup->status !== 'completed' || !$disk->exists($backup->storage_path) ||
+                        $disk->getVisibility($backup->storage_path) !== 'private' ||
+                        $disk->size($backup->storage_path) !== 34195787 ||
+                        hash_file('sha256', $disk->path($backup->storage_path)) !== 'e13e5599bd28ac295f9f2a5b98b4c313edff0f27069fdd6b9ceab8eabe4690a0') {
+                        throw new RuntimeException('backup');
+                    }
+                    $schema = $db->select("SELECT TABLE_NAME, DATA_TYPE, IS_NULLABLE, EXTRA FROM information_schema.COLUMNS
+                        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('ai_monitoring_connections','ai_monitoring_grants')
+                        AND COLUMN_NAME='expires_at'");
+                    if (count($schema) !== 2) throw new RuntimeException('schema');
+                    foreach ($schema as $column) {
+                        if ($column->DATA_TYPE !== 'datetime' || $column->IS_NULLABLE !== ($phase === 'after' ? 'YES' : 'NO') || $column->EXTRA !== '') {
+                            throw new RuntimeException('schema');
                         }
                     }
+                    $dates = [];
+                    foreach (['ai_monitoring_connections' => 'id', 'ai_monitoring_grants' => 'digest'] as $table => $key) {
+                        $dates[$table] = hash('sha256', json_encode($db->table($table)->orderBy($key)->get([$key, 'expires_at']), JSON_THROW_ON_ERROR));
+                    }
+                    $rows = $db->table('migrations')->orderBy('id')->pluck('migration')->all();
+                    if ($phase === 'before') {
+                        file_put_contents($work.'/before', json_encode([$dates, $rows], JSON_THROW_ON_ERROR));
+                        echo 'GATE_OK: restored backup hash and pre-migration schema verified'.PHP_EOL;
+                    } else {
+                        [$oldDates, $oldRows] = json_decode(file_get_contents($work.'/before'), true, flags: JSON_THROW_ON_ERROR);
+                        if ($oldDates !== $dates || [...$oldRows, '2026_12_11_000400_allow_ai_monitoring_without_expiration'] !== $rows) {
+                            throw new RuntimeException('expiration or migration registry comparison');
+                        }
+                        if (config('monitoring.ai.allow_no_expiration') !== false) throw new RuntimeException('expiration switch');
+                        echo 'POST_OK: all existing connection and grant expirations unchanged; only the one Monitoring migration applied; switch OFF; polling 5m; JSON email OFF'.PHP_EOL;
+                    }
                 } finally {
-                    $live->rollBack();
+                    $db->rollBack();
                 }
-                $hash = trim(file_get_contents($work.'/sha'));
-                if (!preg_match('/^[a-f0-9]{64}$/D', $hash) || $hash !== hash_file('sha256', file_get_contents($work.'/backup-path'))) {
-                    throw new RuntimeException();
-                }
-                echo 'BACKUP_RESTORE_VERIFIED id='.file_get_contents($work.'/backup-id').' sha256='.$hash.PHP_EOL;
-            } catch (Throwable) {
-                echo 'BACKUP_GATE_STOP: restore verification failed'.PHP_EOL;
-                exit(17);
+            } catch (Throwable $e) {
+                $known = ['configuration','backup','schema','expiration or migration registry comparison','expiration switch'];
+                echo 'GATE_STOP: '.(in_array($e->getMessage(), $known, true) ? $e->getMessage() : 'verification error').PHP_EOL;
+                exit(20);
             }
             PHP
+            export CONTROL_WORK="$work"
+            export DEPLOY_BRANCH=monitoring-expiration-controlled-release-20261211
+            export CENTRO_LU3G_DEPLOY_LOCKED=1
+            cmp -s scripts/deploy-production.sh <(git -C "$git_dir" show "$base:scripts/deploy-production.sh")
+            "$php" "$work/gate.php" before "$work"
+            "$php" -f /dev/stdin -- "$work/deploy.sh" <<'PHP'
+            <?php
+            $script = file_get_contents('scripts/deploy-production.sh');
+            $changes = [
+                'git -C "$GIT_DIR" fetch origin "+refs/heads/${BRANCH}:refs/heads/${BRANCH}"' =>
+                    'git -C "$GIT_DIR" fetch origin "refs/heads/${BRANCH}:refs/heads/${BRANCH}"'."\n".
+                    '    test "$(git -C "$GIT_DIR" rev-parse "$BRANCH")" = 4088d6a6127cc1500581c4be8bf8feb6fb728304',
+                '"$PHP_BIN" artisan down --retry=5 --refresh=5' =>
+                    '"$PHP_BIN" "$CONTROL_WORK/preflight.php"'."\n".
+                    '    "$PHP_BIN" artisan down --retry=5 --refresh=5',
+                '"$PHP_BIN" artisan migrate --force' =>
+                    '"$PHP_BIN" "$CONTROL_WORK/preflight.php"'."\n".
+                    '    "$PHP_BIN" "$CONTROL_WORK/gate.php" before "$CONTROL_WORK"'."\n".
+                    '    "$PHP_BIN" artisan migrate --force --no-interaction --path=database/migrations/2026_12_11_000400_allow_ai_monitoring_without_expiration.php',
+                '"$PHP_BIN" artisan up' => '"$PHP_BIN" "$CONTROL_WORK/gate.php" after "$CONTROL_WORK"'."\n".'    "$PHP_BIN" artisan up',
+            ];
+            foreach ($changes as $from => $to) {
+                if (substr_count($script, $from) !== 1) exit(21);
+                $script = str_replace($from, $to, $script);
+            }
+            $start = strpos($script, '    local scheduler_entry=');
+            $end = strpos($script, '    log "Current production commit:');
+            if ($start === false || $end === false || $end <= $start) exit(22);
+            $script = substr_replace($script, '', $start, $end - $start);
+            file_put_contents($argv[1], $script);
+            PHP
+            bash -n "$work/deploy.sh"
+            bash "$work/deploy.sh"
+            test "$(git -C "$git_dir" rev-parse HEAD)" = 4088d6a6127cc1500581c4be8bf8feb6fb728304
+            base_url=https://centro.lu3g.com
+            status() { curl -sS --max-time 25 -H 'Accept: application/json' -o /dev/null -w '%{http_code}' "$base_url$1"; }
+            test "$(status /login)" = 200
+            test "$(status /api/v1/me)" = 401
+            test "$(status /api/v1/clients)" = 401
+            test "$(status /monitoring/dotta)" = 200
+            test "$(status /monitoring/dotta/data/health)" = 401
+            test "$(status /monitoring/ai/mcp)" = 401
+            test "$(status /monitoring/ai/oauth)" = 200
+            echo 'HTTP_OK: Centro login, ordinary API protection, Dotta portal, OAuth metadata and MCP protection'
