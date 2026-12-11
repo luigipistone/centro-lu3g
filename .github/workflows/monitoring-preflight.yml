@@ -1,4 +1,4 @@
-name: Monitoring preview diagnostic (no mutation)
+name: Monitoring definitive scope and capture preflight
 on:
   push:
     branches: [monitoring-controlled-preflight-20261211]
@@ -11,7 +11,7 @@ jobs:
   preflight:
     runs-on: ubuntu-latest
     steps:
-      - name: Check preview rejection with sanitized diagnostics
+      - name: Prepare full authorized scope and measure one capture
         uses: appleboy/ssh-action@v1.2.2
         with:
           host: ${{ secrets.PLESK_HOST }}
@@ -23,47 +23,88 @@ jobs:
             set -euo pipefail
             cd /var/www/vhosts/lu3g.com/centro.lu3g.com
             PHP=/opt/plesk/php/8.3/bin/php
+            test "$(git -C /var/www/vhosts/lu3g.com/git/centro-lu3g rev-parse HEAD)" = "192a824987305ffd65912b76d112a3610ee9616f"
             temp=$(mktemp -d)
             trap 'rm -rf -- "$temp"' EXIT
-            cat > "$temp/diagnose.php" <<'PHP'
+            cat > "$temp/prepare.php" <<'PHP'
             <?php
             require getcwd().'/vendor/autoload.php';
-            $app=require getcwd().'/bootstrap/app.php';
+            $app = require getcwd().'/bootstrap/app.php';
             $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+            use Illuminate\Support\Facades\DB;
+            use Illuminate\Support\Facades\Cache;
             use App\Models\ApiConnection;
             use App\Services\MonitoringAccess;
+            use App\Services\MonitoringCapture;
             use App\Services\MonitoringRecords;
             use App\Services\MonitoringEmail;
-            use Illuminate\Support\Facades\DB;
-            $c=ApiConnection::findOrFail('01a26521-5525-7368-a6d6-dfb0be835052');
-            $c->revoked_at=null; // In-memory only; never save.
-            $user=DB::table('users')->where('email',MonitoringAccess::EMAIL)->value('id');
-            $records=app(MonitoringRecords::class);
-            $common=['entity_type','entity_id','title','client_id','project_id','status','priority','due_at','assigned_to_me','followed_by_me','blocked','blocker_reason','last_activity_at','url','details'];
-            $forbidden=['password','encrypted_password','password_encrypted','encrypted_database_password','token','token_hash','refresh_token','access_token','secret','database_password','description','body','message','file_path','storage_path','recipient_email','username','error_message','log','medical_document'];
-            $check=function(array $r) use ($records,$c,$common,$forbidden) {
-                $m=$r['entity_type'];
-                if(array_diff(array_keys($r),$common)) return 'unexpected_field';
-                if(array_intersect(array_keys($r['details']),$forbidden)) return 'forbidden_field';
-                if(!$records->query($c,$m)->where('id',$r['entity_id'])->exists())return 'scope_check';
-                foreach(['assignees','followers'] as $key)if(array_diff($r['details'][$key]??[],$c->access_policy['users']['ids']))return 'person_scope';
-                foreach($r['details']['dependency_ids']??[] as $dep)if(!$records->query($c,'tasks')->where('id',$dep)->exists())return 'dependency_scope';
-                if(preg_match('/(?:password\s*[:=]|bearer\s+\S{10,}|api[_ -]?key\s*[:=]|-----BEGIN [A-Z ]*PRIVATE KEY-----)/i',(string)$r['title']))return 'potential_secret_in_title';
-                return 'ok';
-            };
+            use App\Services\MonitoringSmtpTransport;
+            $stage='flags and SMTP';
+            $c=null;
             try {
-                $p=app(MonitoringEmail::class)->preview($c,'snapshot')['data'];
-                $summary=[];
-                foreach($p['data'] as $r){$k=$r['entity_type'].':'.$check($r);$summary[$k]=($summary[$k]??0)+1;}
-                echo 'Preview checks='.json_encode($summary).' truncated='.($p['has_more']?'yes':'no').PHP_EOL;
-            } catch(Throwable $e) { echo 'Preview exception class='.class_basename($e).PHP_EOL; }
-            foreach(MonitoringAccess::allowedModules($c,$user) as $m) {
+                if(config('monitoring.capture.enabled')!==false || config('monitoring.email.enabled')!==false || config('monitoring.capture.interval_minutes')!==5 ||
+                    DB::table('monitoring_email_settings')->where('enabled',true)->exists()) throw new RuntimeException();
+                $transport=app(MonitoringSmtpTransport::class)->resolve();
+                if(!$transport || $transport['from']!=='centro@lu3g.com' || !$transport['smtp']['require_tls']) throw new RuntimeException();
+                $stage='effective reference and existing connections';
+                $user=DB::table('users')->where('email',MonitoringAccess::EMAIL)->where('account_status','active')->value('id');
+                if(!$user || MonitoringAccess::role($user)!=='superadmin') throw new RuntimeException();
+                $pilot=ApiConnection::findOrFail('01a264ff-edb1-7051-8e0b-b6d737d38b67');
+                $active=ApiConnection::where('kind','general')->whereNull('revoked_at')->where('expires_at','>',now())->whereJsonContains('scopes','monitoring:read')->pluck('id')->all();
+                if($active!==[$pilot->id] || $pilot->tokens()->exists() || !DB::table('monitoring_email_deliveries')->where('connection_id',$pilot->id)->where('kind','test')->whereNotNull('last_success_at')->exists()) throw new RuntimeException();
+                $stage='definitive explicit policy';
+                // Luigi authorized the full client/project operational scope; current active
+                // people only (no archived personnel). Module queries exclude ADV/Ads.
+                $policy=['clients'=>['all'=>true,'ids'=>[]], 'projects'=>['all'=>true,'ids'=>[]], 'users'=>['all'=>false,'ids'=>DB::table('users')->where('account_status','active')->orderBy('id')->pluck('id')->all()]];
+                $c=ApiConnection::create(['name'=>'Dotta - Monitoring definitivo','kind'=>'general','created_by'=>$user,'expires_at'=>now()->addYear()->subDay(),'scopes'=>MonitoringAccess::SCOPES,'access_policy'=>$policy]);
+                $modules=MonitoringAccess::allowedModules($c,$user);
+                if(count($modules)!==count(MonitoringAccess::MODULES)) throw new RuntimeException();
+                echo 'Definitive connection ID='.$c->id.' modules='.count($modules).' active_people='.count($policy['users']['ids']).' expiry='.$c->expires_at->toDateString().' no bearer generated'.PHP_EOL;
+                $stage='authorized scope and preview';
+                $records=app(MonitoringRecords::class);
+                $counts=[];
+                foreach($modules as $module) $counts[$module]=$records->query($c,$module)->count();
+                echo 'Authorized counts by module='.json_encode($counts).PHP_EOL;
+                $preview=app(MonitoringEmail::class)->preview($c,'snapshot')['data'];
+                $common=['entity_type','entity_id','title','client_id','project_id','status','priority','due_at','assigned_to_me','followed_by_me','blocked','blocker_reason','last_activity_at','url','details'];
+                $forbidden=['password','encrypted_password','password_encrypted','encrypted_database_password','token','token_hash','refresh_token','access_token','secret','database_password','description','body','message','file_path','storage_path','recipient_email','username','error_message','log','medical_document'];
+                $check=function(array $r) use ($records,$c,$policy,$common,$forbidden) {
+                    if(array_diff(array_keys($r),$common) || array_intersect(array_keys($r['details']),$forbidden)) throw new RuntimeException();
+                    if(!$records->query($c,$r['entity_type'])->where('id',$r['entity_id'])->exists()) throw new RuntimeException();
+                    foreach(['assignees','followers'] as $key) if(array_diff($r['details'][$key]??[],$policy['users']['ids'])) throw new RuntimeException();
+                    foreach($r['details']['dependency_ids']??[] as $dep) if(!$records->query($c,'tasks')->where('id',$dep)->exists()) throw new RuntimeException();
+                    if(preg_match('/(?:password\s*[:=]|bearer\s+\S{10,}|api[_ -]?key\s*[:=]|-----BEGIN [A-Z ]*PRIVATE KEY-----)/i',(string)$r['title'])) throw new RuntimeException();
+                };
+                if(!$preview['data']) throw new RuntimeException();
+                foreach($preview['data'] as $r) $check($r);
+                // Check representative projections of every module even when not in the truncated snapshot.
+                foreach($modules as $module) { $stage='projection check '.$module; foreach($records->query($c,$module)->orderBy('id')->limit(2)->get() as $row) $check($records->serialize($c,$module,$row,$user)); }
+                echo 'Snapshot preview records='.count($preview['data']).' has_more='.($preview['has_more']?'true':'false').' distribution='.json_encode(array_count_values(array_column($preview['data'],'entity_type'))).PHP_EOL;
+                $stage='single definitive acquisition';
+                $lock=Cache::lock('monitoring:capture',300);
+                if(!$lock->get()) throw new RuntimeException();
                 try {
-                    $summary=[];
-                    foreach($records->query($c,$m)->orderBy('id')->limit(2)->get() as $row){$k=$check($records->serialize($c,$m,$row,$user));$summary[$k]=($summary[$k]??0)+1;}
-                    echo 'Module '.$m.' checks='.json_encode($summary).PHP_EOL;
-                } catch(Throwable $e) {echo 'Module '.$m.' exception class='.class_basename($e).PHP_EOL;}
+                    $queries=0;$writes=0;$outside=0;$sqlMs=0.0;$measuring=true;
+                    DB::listen(function($q) use (&$queries,&$writes,&$outside,&$sqlMs,&$measuring) {
+                        if(!$measuring)return;
+                        $queries++;$sqlMs+=$q->time;
+                        if(preg_match('/^\s*(insert|update|delete|replace)\b/i',$q->sql)){ $writes++;if(!preg_match('/\bmonitoring_[a-z_]+\b/i',$q->sql))$outside++; }
+                    });
+                    if(function_exists('memory_reset_peak_usage'))memory_reset_peak_usage();
+                    $start=hrtime(true);
+                    app(MonitoringCapture::class)->run($c,$user);
+                    DB::table('monitoring_capture_attempts')->updateOrInsert(['connection_id'=>$c->id],['last_attempt_at'=>now(),'error_code'=>null]);
+                    $elapsed=(hrtime(true)-$start)/1e6;
+                    $measuring=false;
+                    $captured=DB::table('monitoring_records')->where('connection_id',$c->id)->count();
+                    $state=DB::table('monitoring_capture_states')->where('connection_id',$c->id)->first();
+                    echo 'CAPTURE duration_ms='.round($elapsed,2).' queries='.$queries.' sql_ms='.round($sqlMs,2).' writes='.$writes.' non_monitoring_writes='.$outside.' records='.$captured.' peak_php_mib='.round(memory_get_peak_usage(true)/1048576,2).PHP_EOL;
+                    if(!$state || $state->fingerprint!==MonitoringCapture::fingerprint($c,$user) || !$captured || $outside || $elapsed>30000)throw new RuntimeException();
+                } finally { $lock->release(); }
+                echo 'DEFINITIVE PREFLIGHT PASSED; no automatic activation or email yet'.PHP_EOL;
+            } catch(Throwable $e) {
+                if($c) $c->update(['revoked_at'=>now()]);
+                echo 'Preflight stopped at '.$stage.'; automation remains disabled'.PHP_EOL;exit(3);
             }
-            echo 'Diagnostic complete; no send or database mutation'.PHP_EOL;
             PHP
-            "$PHP" "$temp/diagnose.php"
+            "$PHP" "$temp/prepare.php"
