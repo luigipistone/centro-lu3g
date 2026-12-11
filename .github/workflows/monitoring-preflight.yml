@@ -30,14 +30,14 @@ jobs:
             <?php
             require getcwd().'/vendor/autoload.php';
             $app = require getcwd().'/bootstrap/app.php';
-            $app->make(IlluminateContractsConsoleKernel::class)->bootstrap();
-            use IlluminateSupportFacadesDB;
-            use IlluminateSupportFacadesHttp;
-            use IlluminateSupportFacadesArtisan;
-            use AppModelsApiConnection;
-            use AppServicesMonitoringAccess;
-            use AppServicesMonitoringEmail;
-            use AppServicesMonitoringRecords;
+            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+            use Illuminate\Support\Facades\DB;
+            use Illuminate\Support\Facades\Http;
+            use Illuminate\Support\Facades\Artisan;
+            use App\Models\ApiConnection;
+            use App\Services\MonitoringAccess;
+            use App\Services\MonitoringEmail;
+            use App\Services\MonitoringRecords;
             $stage = 'configuration';
             $c = null; $token = null; $success = false;
             try {
