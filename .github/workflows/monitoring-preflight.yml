@@ -1,4 +1,4 @@
-name: Monitoring controlled post-deploy verification
+name: Monitoring SMTP preflight (no send)
 on:
   push:
     branches: [monitoring-controlled-preflight-20261211]
@@ -11,7 +11,7 @@ jobs:
   preflight:
     runs-on: ubuntu-latest
     steps:
-      - name: Smoke test and one scoped acquisition without email
+      - name: Verify authorized sender and unchanged pilot
         uses: appleboy/ssh-action@v1.2.2
         with:
           host: ${{ secrets.PLESK_HOST }}
@@ -23,120 +23,33 @@ jobs:
             set -euo pipefail
             cd /var/www/vhosts/lu3g.com/centro.lu3g.com
             PHP=/opt/plesk/php/8.3/bin/php
-            test "$(git -C /var/www/vhosts/lu3g.com/git/centro-lu3g rev-parse HEAD)" = "3100687990d88496297c6d0871cc7fad79fdcfb8"
             temp=$(mktemp -d)
             trap 'rm -rf -- "$temp"' EXIT
-            cat > "$temp/verify.php" <<'PHP'
+            cat > "$temp/check.php" <<'PHP'
             <?php
             require getcwd().'/vendor/autoload.php';
             $app = require getcwd().'/bootstrap/app.php';
             $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
             use Illuminate\Support\Facades\DB;
-            use Illuminate\Support\Facades\Http;
-            use Illuminate\Support\Facades\Artisan;
             use App\Models\ApiConnection;
             use App\Services\MonitoringAccess;
-            use App\Services\MonitoringEmail;
-            use App\Services\MonitoringRecords;
-            $stage = 'configuration';
-            $c = null; $token = null; $success = false;
             try {
-                if (config('monitoring.capture.enabled') !== false || config('monitoring.email.enabled') !== false) throw new RuntimeException();
-                $stage = 'public smoke';
-                $http = fn () => Http::timeout(15)->acceptJson();
-                $login = Http::timeout(15)->get(route('login'));
-                $guide = Http::timeout(15)->get(route('developers.show', ['page'=>'monitoring']));
-                $legacy = Http::timeout(15)->get(route('developers.openapi'));
-                $base = rtrim(config('app.url'), '/');
-                $unauth = $http()->get($base.'/api/v1/monitoring/health');
-                echo 'HTTP login='.$login->status().' guide='.$guide->status().' legacy_openapi='.$legacy->status().' unauth_monitoring='.$unauth->status().PHP_EOL;
-                if (!$login->successful() || !$guide->successful() || !$legacy->successful() || $unauth->status() !== 401) throw new RuntimeException();
-                $stage = 'reference and explicit scope';
-                $user = DB::table('users')->where('email', MonitoringAccess::EMAIL)->where('account_status','active')->first(['id']);
-                if (!$user || MonitoringAccess::role($user->id) !== 'superadmin') throw new RuntimeException();
-                if (ApiConnection::where('kind','general')->whereNull('revoked_at')->where('expires_at','>',now())->whereJsonContains('scopes','monitoring:read')->exists()) throw new RuntimeException();
-                $advertising = DB::table('services')->whereIn(DB::raw('UPPER(name)'), ['ADV','ADS','ADVERTISING','GOOGLE ADS','META ADS'])->select('id');
-                $projects = DB::table('projects')->whereNotNull('client_id')->whereNotIn('status',['archived','completed'])
-                    ->whereIn('client_id',DB::table('clients')->where('active',true)->select('id'))
-                    ->where(fn($q)=>$q->whereNull('service_id')->orWhereNotIn('service_id',$advertising))
-                    ->where(fn($q)=>$q->whereIn('id',DB::table('project_followers')->where('user_id',$user->id)->select('project_id'))
-                        ->orWhereIn('id',DB::table('tasks')->whereIn('id',DB::table('task_assignees')->where('user_id',$user->id)->select('task_id'))->select('project_id')))
-                    ->orderBy('id')->limit(3)->get(['id','client_id']);
-                if ($projects->isEmpty()) throw new RuntimeException();
-                $scope = ['monitoring:read','monitoring:clients:read','monitoring:projects:read','monitoring:tasks:read'];
-                $policy = ['clients'=>['all'=>false,'ids'=>$projects->pluck('client_id')->unique()->values()->all()], 'projects'=>['all'=>false,'ids'=>$projects->pluck('id')->all()], 'users'=>['all'=>false,'ids'=>[$user->id]]];
-                $c = ApiConnection::create(['name'=>'Dotta - Monitoring (anteprima pilota)','kind'=>'general','created_by'=>$user->id,'expires_at'=>now()->addDays(7),'scopes'=>$scope,'access_policy'=>$policy]);
-                $token = $c->createToken('Temporary controlled check',$scope,now()->addMinutes(15));
-                // The token is never written to a file, workflow output, URL or documentation.
-                $auth = fn () => $http()->withToken($token->plainTextToken);
-                $stage = 'authenticated smoke';
-                $health = $auth()->get($base.'/api/v1/monitoring/health');
-                $denied = $auth()->get($base.'/api/v1/clients');
-                $snapshot = $auth()->get($base.'/api/v1/monitoring/snapshot',['limit'=>10]);
-                echo 'HTTP authenticated health='.$health->status().' snapshot='.$snapshot->status().' ordinary_clients='.$denied->status().PHP_EOL;
-                if (!$health->successful() || !$snapshot->successful() || $denied->status() !== 403) throw new RuntimeException();
-                $outside = DB::table('tasks')->whereNotIn('project_id',$policy['projects']['ids'])->value('id');
-                if ($outside) {
-                    $deniedItem = $auth()->get($base.'/api/v1/monitoring/items/tasks/'.$outside);
-                    echo 'HTTP outside scope='.$deniedItem->status().PHP_EOL;
-                    if ($deniedItem->status() !== 404) throw new RuntimeException();
-                }
-                $stage = 'single capture';
-                $queries = 0; $writes = 0; $outsideWrites = 0; $infraWrites = 0; $sqlMs = 0.0; $measuring = false;
-                DB::listen(function($q) use (&$queries,&$writes,&$outsideWrites,&$infraWrites,&$sqlMs,&$measuring) {
-                    if (!$measuring) return;
-                    $queries++; $sqlMs += $q->time;
-                    if (preg_match('/^\s*(insert|update|delete|replace)\b/i',$q->sql)) {
-                        $writes++;
-                        if (preg_match('/\b(?:cache_locks|cache)\b/i',$q->sql)) $infraWrites++; elseif (!preg_match('/\bmonitoring_[a-z_]+\b/i',$q->sql)) $outsideWrites++;
-                    }
-                });
-                if (function_exists('memory_reset_peak_usage')) memory_reset_peak_usage();
-                $start = hrtime(true);
-                $measuring = true;
-                $exit = Artisan::call('monitoring:capture');
-                $measuring = false;
-                $elapsed = (hrtime(true)-$start)/1e6;
-                $attempt = DB::table('monitoring_capture_attempts')->where('connection_id',$c->id)->first();
-                $states = DB::table('monitoring_records')->where('connection_id',$c->id)->count();
-                echo 'CAPTURE duration_ms='.round($elapsed,2).' queries='.$queries.' sql_ms='.round($sqlMs,2).' writes='.$writes.' infrastructure_lock_writes='.$infraWrites.' non_monitoring_writes='.$outsideWrites.' records='.$states.' peak_php_mib='.round(memory_get_peak_usage(true)/1048576,2).PHP_EOL;
-                if ($exit!==0 || !$attempt || $attempt->error_code || $outsideWrites || !$states || $elapsed>30000) throw new RuntimeException();
-                $health = $auth()->get($base.'/api/v1/monitoring/health');
-                $events = $auth()->get($base.'/api/v1/monitoring/events');
-                if (!$health->successful() || !$events->successful() || $health->json('data.0.capture_status')!=='ok') throw new RuntimeException();
-                echo 'HTTP post-capture health='.$health->status().' events='.$events->status().PHP_EOL;
-                $stage = 'preview scope and sensitive field checks';
-                $preview = app(MonitoringEmail::class)->preview($c,'snapshot')['data'];
-                $records = app(MonitoringRecords::class);
-                $common = ['entity_type','entity_id','title','client_id','project_id','status','priority','due_at','assigned_to_me','followed_by_me','blocked','blocker_reason','last_activity_at','url','details'];
-                $allowed = [
-                    'clients'=>['id','name','active','website','updated_at'],
-                    'projects'=>['id','name','client_id','status','updated_at','task_counts'],
-                    'tasks'=>['id','title','client_id','project_id','parent_task_id','task_type','status','priority','start_date','due_date','due_time','recurring_enabled','recurring_interval_value','recurring_interval_unit','updated_at','google_cancelled_at','teamleader_cancelled_at','google_starts_at','google_ends_at','teamleader_starts_at','teamleader_ends_at','assignees','followers','dependency_ids','blocker_source'],
-                ];
-                foreach($preview['data'] as $r) {
-                    $m=$r['entity_type'];
-                    if (!isset($allowed[$m]) || array_diff(array_keys($r),$common) || array_diff(array_keys($r['details']),$allowed[$m])) throw new RuntimeException();
-                    if (!$records->query($c,$m)->where('id',$r['entity_id'])->exists()) throw new RuntimeException();
-                    if ($r['client_id'] && !in_array($r['client_id'],$policy['clients']['ids'],true)) throw new RuntimeException();
-                    if ($r['project_id'] && !in_array($r['project_id'],$policy['projects']['ids'],true)) throw new RuntimeException();
-                    foreach(['assignees','followers'] as $k) if (array_diff($r['details'][$k]??[],[$user->id])) throw new RuntimeException();
-                    foreach($r['details']['dependency_ids']??[] as $id) if (!$records->query($c,'tasks')->where('id',$id)->exists()) throw new RuntimeException();
-                    // Detect obvious accidental secrets in free text without emitting the text.
-                    if (preg_match('/(?:password\s*[:=]|bearer\s+\S+|api[_ -]?key\s*[:=]|-----BEGIN [A-Z ]*PRIVATE KEY-----|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/i',(string)$r['title'])) throw new RuntimeException();
-                }
-                if (!$preview['data']) throw new RuntimeException();
-                echo 'Preview verified records='.count($preview['data']).' truncated='.($preview['has_more']?'yes':'no').' scopes=clients,projects,tasks clients='.count($policy['clients']['ids']).' projects='.count($policy['projects']['ids']).' users=1'.PHP_EOL;
-                echo 'Pilot connection ID='.$c->id.' scope and preview ready; no real email delivered'.PHP_EOL;
-                $success=true;
-            } catch(Throwable $e) {
-                echo 'Verification stopped at '.$stage.PHP_EOL;
-            } finally {
-                if ($token) $token->accessToken->delete();
-                if ($c && !$success) $c->update(['revoked_at'=>now()]);
-            }
-            if (!$success) exit(20);
-            echo 'Temporary bearer token revoked; pilot configuration remains for admin preview only'.PHP_EOL;
-            echo 'CONTROLLED POST-DEPLOY VERIFICATION COMPLETE'.PHP_EOL;
+                if (config('monitoring.capture.enabled') !== false || config('monitoring.email.enabled') !== false) throw new RuntimeException('unsafe_flags');
+                $c = ApiConnection::findOrFail('01a264ff-edb1-7051-8e0b-b6d737d38b67');
+                $user = DB::table('users')->where('email',MonitoringAccess::EMAIL)->where('account_status','active')->value('id');
+                if (!$user || !$c->enabled() || $c->created_by !== $user || $c->kind !== 'general' || $c->scopes !== ['monitoring:read','monitoring:clients:read','monitoring:projects:read','monitoring:tasks:read']) throw new RuntimeException('pilot_changed');
+                $p=$c->access_policy;
+                if (($p['clients']['all']??true) || ($p['projects']['all']??true) || ($p['users']['all']??true) || count($p['clients']['ids']??[])!==3 || count($p['projects']['ids']??[])!==3 || ($p['users']['ids']??[])!==[$user]) throw new RuntimeException('pilot_scope_changed');
+                if (DB::table('monitoring_email_settings')->where('enabled',true)->exists()) throw new RuntimeException('email_preferences_enabled');
+                $s=DB::table('email_settings')->first(['smtp_enabled','smtp_host','smtp_port','smtp_username','smtp_password','smtp_from_email','smtp_secure']);
+                if (!$s || !$s->smtp_enabled) { echo 'Existing SMTP disabled or missing'.PHP_EOL; exit(2); }
+                $from=strtolower(trim((string)$s->smtp_from_email));
+                $match=$from!=='' && strcasecmp($from,trim((string)$s->smtp_username))===0;
+                $corporate=filter_var($from,FILTER_VALIDATE_EMAIL) && str_ends_with($from,'@lu3g.it');
+                $complete=filled($s->smtp_host)&&filled($s->smtp_password);
+                echo 'Existing SMTP sender='.$from.' port='.(int)$s->smtp_port.' secure='.($s->smtp_secure?'yes':'no').' auth_matches_sender='.($match?'yes':'no').' corporate='.($corporate?'yes':'no').' complete='.($complete?'yes':'no').PHP_EOL;
+                echo 'Dedicated SMTP already configured='.(config('monitoring.email.smtp.host') && config('monitoring.email.smtp.username') && config('monitoring.email.smtp.password')?'yes':'no').PHP_EOL;
+                echo 'Pilot scopes verified; both automatic flags false'.PHP_EOL;
+            } catch(Throwable $e) { echo 'Preflight stopped; no changes or send'.PHP_EOL; exit(3); }
             PHP
-            "$PHP" "$temp/verify.php"
+            "$PHP" "$temp/check.php"
