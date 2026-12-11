@@ -59,7 +59,7 @@ un utente Centro impersonato e non possono autenticare API ordinarie.
   Resource binding al solo endpoint MCP; redirect URI HTTPS (HTTP loopback
   consentito per client locali); PKCE obbligatorio; codice monouso 5 minuti;
   access token 10 minuti (mai oltre scadenza connessione); refresh ruotato,
-  monouso, durata famiglia massima 30 giorni o scadenza connessione, senza
+  monouso, durata famiglia massima 30 giorni per default o scadenza connessione, senza
   ampliamento di scope. Replay di un refresh consumato invalida la famiglia.
   Token/revoke via POST, segreti memorizzati come hash; niente segreti nei log.
 - Metadati accessi: ID connessione, canale, operazione fissa, esito HTTP,
@@ -210,3 +210,19 @@ HTTPS, PKCE e refresh. Una transazione sintetica con ambiti vuoti,
 interamente annullata senza credenziali persistenti, ha verificato
 scambio codice, quattro strumenti, rinnovo e rilevamento replay.
 Nessun dato operativo letto dal test sintetico e nessuna email inviata.
+
+### Opzione «Ricorda agente fino a revoca»
+
+Il proprietario può selezionarla esplicitamente nella schermata privata di
+consenso OAuth per il client e la connessione scelti. Non è preselezionata né
+può essere imposta dal client tramite discovery, parametri URL o refresh.
+Senza opzione, resta valido il limite di 30 giorni. Con opzione, non occorre
+ripetere il consenso ogni 30 giorni: la famiglia di refresh resta rinnovabile
+fino a revoca o alla scadenza già configurata della connessione, senza
+prolungarla né ampliare gli ambiti. I token di accesso durano al massimo 10
+minuti; refresh ruotato, monouso, hash server-side, rilevamento replay e verifica
+dell'identità e dei diritti effettivi a ogni accesso e rinnovo restano invariati.
+Revoca, modifica della connessione/permessi o disattivazione invalidano il
+grant. Le autorizzazioni già emesse non cambiano: occorre un nuovo consenso
+per scegliere l'opzione. Nessuna migrazione o modifica alle sessioni web
+ordinarie, al portale Dotta o alle sessioni browser Monitoring.

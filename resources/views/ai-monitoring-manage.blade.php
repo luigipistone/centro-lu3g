@@ -15,7 +15,7 @@
     <div class="surface p-5"><div class="monitoring-muted text-sm">Acquisizione</div><div class="mt-2 text-3xl font-bold">5 min</div></div>
 </div>
 <section class="surface monitoring-card">
-    <div class="monitoring-row"><div><h2 class="text-lg font-bold text-gray-950">Collegamento MCP</h2><p class="monitoring-muted mt-1 text-sm">Usa l'endpoint con un client compatibile OAuth. Ogni connessione è privata, revocabile e limitata ai tuoi permessi.</p></div><span class="monitoring-pill">OAuth</span></div>
+    <div class="monitoring-row"><div><h2 class="text-lg font-bold text-gray-950">Collegamento MCP</h2><p class="monitoring-muted mt-1 text-sm">Usa l'endpoint con un client compatibile OAuth. Ogni connessione è privata, revocabile e limitata ai tuoi permessi. Nel consenso puoi scegliere “Ricorda agente fino a revoca”, rispettando la scadenza configurata.</p></div><span class="monitoring-pill">OAuth</span></div>
     <div class="monitoring-panel monitoring-code mt-4">{{ route('monitoring.ai.mcp') }}</div>
 </section>
 <h2 class="mb-3 text-lg font-bold text-gray-950">Connessioni AI</h2>

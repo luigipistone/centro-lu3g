@@ -223,13 +223,13 @@ class AiMonitoringTest extends TestCase
         $client = $this->postJson('/monitoring/ai/oauth/register', ['client_name'=>'Lifetime test','redirect_uris'=>[$redirect],'token_endpoint_auth_method'=>'none'])->assertCreated()->json('client_id');
         $verifier = str_repeat('x', 64);
         $params = ['client_id'=>$client,'redirect_uri'=>$redirect,'response_type'=>'code','code_challenge'=>rtrim(strtr(base64_encode(hash('sha256',$verifier,true)),'+/','-_'),'='),'code_challenge_method'=>'S256','scope'=>'monitoring:read','resource'=>route('monitoring.ai.mcp')];
-        $response = $this->post('/monitoring/ai/oauth/authorize', $params+['connection_id'=>$id,'decision'=>'allow'])->assertRedirect();
+        $response = $this->post('/monitoring/ai/oauth/authorize?remember_agent=1', $params+['connection_id'=>$id,'decision'=>'allow'])->assertRedirect();
         parse_str(parse_url($response->headers->get('Location'),PHP_URL_QUERY),$callback);
         $token = $this->postJson('/monitoring/ai/oauth/token',['client_id'=>$client,'grant_type'=>'authorization_code','code'=>$callback['code'],'redirect_uri'=>$redirect,'code_verifier'=>$verifier,'resource'=>route('monitoring.ai.mcp')])->assertOk()->json();
         $deadline = json_decode(app(AiMonitoringAccess::class)->grant($token['refresh_token'],'refresh')->context,true)['deadline'];
         $this->travelTo(\Carbon\Carbon::createFromTimestamp($deadline-300));
         $refresh = ['client_id'=>$client,'grant_type'=>'refresh_token','refresh_token'=>$token['refresh_token'],'resource'=>route('monitoring.ai.mcp')];
-        $new = $this->postJson('/monitoring/ai/oauth/token',$refresh)->assertOk()->json();
+        $new = $this->postJson('/monitoring/ai/oauth/token',$refresh+['remember_agent'=>'1'])->assertOk()->json();
         $this->assertLessThanOrEqual(300,$new['expires_in']);
         $this->assertSame($deadline,json_decode(app(AiMonitoringAccess::class)->grant($new['refresh_token'],'refresh')->context,true)['deadline']);
         $this->travelTo(\Carbon\Carbon::createFromTimestamp($deadline+1));
@@ -255,6 +255,70 @@ class AiMonitoringTest extends TestCase
             $item=$this->getJson($base.'/items/'.$row['entity_type'].'/'.$row['entity_id'])->assertOk()->json('data.0');
             $this->assertSame($item,$row);
         }
+    }
+
+    public function test_remembered_oauth_consent_keeps_short_access_and_renews_past_thirty_days(): void
+    {
+        [$owner, $other] = $this->fixture();
+        $data = $this->data('Remembered agent', ['clients']);
+        $data['expires_at'] = now()->addDays(90)->toDateString();
+        $this->actingAs($owner)->post('/monitoring/ai/connections', $data)->assertRedirect(route('monitoring.ai.manage'));
+        $id = DB::table('ai_monitoring_connections')->where('name', 'Remembered agent')->value('id');
+        $connection = app(AiMonitoringAccess::class)->effective(app(AiMonitoringAccess::class)->connection($id));
+        $redirect = 'http://127.0.0.1:8765/callback';
+        $client = $this->postJson('/monitoring/ai/oauth/register', ['client_name'=>'Remember test','redirect_uris'=>[$redirect],'token_endpoint_auth_method'=>'none'])->assertCreated()->json('client_id');
+        $verifier = str_repeat('x', 64);
+        $params = ['client_id'=>$client,'redirect_uri'=>$redirect,'response_type'=>'code','code_challenge'=>rtrim(strtr(base64_encode(hash('sha256',$verifier,true)),'+/','-_'),'='),'code_challenge_method'=>'S256','scope'=>'monitoring:read','resource'=>route('monitoring.ai.mcp')];
+        $this->get('/monitoring/ai/oauth/authorize?'.http_build_query($params))->assertOk()->assertSee('Ricorda agente fino a revoca');
+        $this->actingAs($other)->post('/monitoring/ai/oauth/authorize',$params+['connection_id'=>$id,'decision'=>'allow','remember_agent'=>'1'])->assertForbidden();
+        $response = $this->actingAs($owner)->post('/monitoring/ai/oauth/authorize',$params+['connection_id'=>$id,'decision'=>'allow','remember_agent'=>'1'])->assertRedirect();
+        parse_str(parse_url($response->headers->get('Location'),PHP_URL_QUERY),$callback);
+        $token = $this->postJson('/monitoring/ai/oauth/token',['client_id'=>$client,'grant_type'=>'authorization_code','code'=>$callback['code'],'redirect_uri'=>$redirect,'code_verifier'=>$verifier,'resource'=>route('monitoring.ai.mcp')])->assertOk()->assertJsonPath('expires_in',600)->json();
+        $grant = app(AiMonitoringAccess::class)->grant($token['refresh_token'],'refresh');
+        $context = json_decode($grant->context,true);
+        $this->assertTrue($context['remember_agent']);
+        $this->assertSame($connection->expires_at->timestamp,$context['deadline']);
+        $this->travel(31)->days();
+        $this->rpc($token['access_token'],'tools/list')->assertUnauthorized();
+        $refresh = ['client_id'=>$client,'grant_type'=>'refresh_token','refresh_token'=>$token['refresh_token'],'resource'=>route('monitoring.ai.mcp')];
+        $new=$this->postJson('/monitoring/ai/oauth/token',$refresh)->assertOk()->assertJsonPath('expires_in',600)->json();
+        $this->assertNotSame($token['refresh_token'],$new['refresh_token']);
+        $this->rpc($new['access_token'],'tools/list')->assertOk();
+        $this->assertSame($context['deadline'],json_decode(app(AiMonitoringAccess::class)->grant($new['refresh_token'],'refresh')->context,true)['deadline']);
+        // Every access and renewal still rechecks the original owner's effective rights.
+        DB::table('role_permissions')->where('role','editor')->where('permission','clients.view')->update(['allowed'=>false]);
+        $this->rpc($new['access_token'],'tools/list')->assertUnauthorized();
+        $this->postJson('/monitoring/ai/oauth/token',array_replace($refresh,['refresh_token'=>$new['refresh_token']]))->assertStatus(400)->assertJsonPath('error','invalid_grant');
+    }
+
+    public function test_remembered_grant_cannot_outlive_connection_or_revocation(): void
+    {
+        [$owner] = $this->fixture();
+        $id=$this->create($owner,'Remember expiry',['clients']);
+        $access=app(AiMonitoringAccess::class);
+        $connection=$access->effective($access->connection($id));
+        $redirect='http://127.0.0.1:8765/callback';
+        $client=$this->postJson('/monitoring/ai/oauth/register',['client_name'=>'Expiry test','redirect_uris'=>[$redirect],'token_endpoint_auth_method'=>'none'])->assertCreated()->json('client_id');
+        $verifier=str_repeat('x',64);
+        $params=['client_id'=>$client,'redirect_uri'=>$redirect,'response_type'=>'code','code_challenge'=>rtrim(strtr(base64_encode(hash('sha256',$verifier,true)),'+/','-_'),'='),'code_challenge_method'=>'S256','scope'=>'monitoring:read','resource'=>route('monitoring.ai.mcp'),'connection_id'=>$id,'decision'=>'allow','remember_agent'=>'1'];
+        $authorize=function()use($params,$client,$redirect,$verifier){
+            $response=$this->post('/monitoring/ai/oauth/authorize',$params)->assertRedirect();
+            parse_str(parse_url($response->headers->get('Location'),PHP_URL_QUERY),$callback);
+            return $this->postJson('/monitoring/ai/oauth/token',['client_id'=>$client,'grant_type'=>'authorization_code','code'=>$callback['code'],'redirect_uri'=>$redirect,'code_verifier'=>$verifier,'resource'=>route('monitoring.ai.mcp')])->assertOk()->json();
+        };
+        $token=$authorize();
+        $this->travelTo(\Carbon\Carbon::createFromTimestamp($connection->expires_at->timestamp-300));
+        $refresh=['client_id'=>$client,'grant_type'=>'refresh_token','refresh_token'=>$token['refresh_token'],'resource'=>route('monitoring.ai.mcp')];
+        $new=$this->postJson('/monitoring/ai/oauth/token',$refresh)->assertOk()->json();
+        $this->assertLessThanOrEqual(300,$new['expires_in']);
+        $this->travelTo(\Carbon\Carbon::createFromTimestamp($connection->expires_at->timestamp+1));
+        $this->rpc($new['access_token'],'tools/list')->assertUnauthorized();
+        $this->postJson('/monitoring/ai/oauth/token',array_replace($refresh,['refresh_token'=>$new['refresh_token']]))->assertStatus(400);
+        $this->travelBack();
+        $token=$authorize();
+        $this->actingAs($owner)->post("/monitoring/ai/connections/$id/revoke")->assertRedirect(route('monitoring.ai.manage'));
+        $this->rpc($token['access_token'],'tools/list')->assertUnauthorized();
+        $this->postJson('/monitoring/ai/oauth/token',array_replace($refresh,['refresh_token'=>$token['refresh_token']]))->assertStatus(400);
     }
 
 }

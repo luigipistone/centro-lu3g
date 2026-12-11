@@ -138,7 +138,11 @@ class AiMonitoringOAuthController extends Controller
         if (count($authorized) < 2 || array_diff($scopes, $authorized)) {
             return $this->error('invalid_scope');
         }
-        $code = $this->access->issue($c, 'code', 5, $client->id, null, ['challenge' => $p['code_challenge'], 'redirect_uri' => $p['redirect_uri'], 'scopes' => $authorized, 'resource' => route('monitoring.ai.mcp'), 'deadline' => min(now()->addDays(30)->timestamp, $c->expires_at->timestamp)]);
+        // Opt-in belongs to this explicit, authenticated consent, not OAuth discovery
+        // or a normal Centro session. It never extends the configured connection.
+        $remember = in_array($r->request->get('remember_agent'), [true, 1, '1'], true);
+        $deadline = $remember ? $c->expires_at->timestamp : min(now()->addDays(30)->timestamp, $c->expires_at->timestamp);
+        $code = $this->access->issue($c, 'code', 5, $client->id, null, ['challenge' => $p['code_challenge'], 'redirect_uri' => $p['redirect_uri'], 'scopes' => $authorized, 'resource' => route('monitoring.ai.mcp'), 'deadline' => $deadline, 'remember_agent' => $remember]);
         $this->access->log($c, 'oauth', 'authorize', 200);
 
         return $this->callback($p, ['code' => $code]);
@@ -216,8 +220,11 @@ class AiMonitoringOAuthController extends Controller
             if ($kind === 'refresh') {
                 DB::table('ai_monitoring_grants')->where('family', $g->family)->where('kind', 'access')->delete();
             }
-            // Fixed family maximum lifetime from original consent: refresh never extends beyond it.
-            $deadline = $context['deadline'] ?? min(now()->addDays(30)->timestamp, $c->expires_at->timestamp);
+            // Fixed family limit from original owner consent (30 days by default;
+            // connection expiry when explicitly remembered). Never extend or promote
+            // an existing grant using parameters at the token endpoint.
+            $deadline = min((int) ($context['deadline'] ?? min(now()->addDays(30)->timestamp, $c->expires_at->timestamp)), $c->expires_at->timestamp);
+            $remember = ($context['remember_agent'] ?? false) === true;
             $minutes = max(0, (int) floor(($deadline - now()->timestamp) / 60));
             if ($minutes < 1) {
                 DB::table('ai_monitoring_grants')->where('family', $g->family)->delete();
@@ -226,7 +233,7 @@ class AiMonitoringOAuthController extends Controller
             }
             $accessMinutes = min(10, $minutes);
             $access = $this->access->issue($c, 'access', $accessMinutes, $client, $g->family, ['scopes' => $scopes, 'resource' => $context['resource']]);
-            $refresh = $this->access->issue($c, 'refresh', $minutes, $client, $g->family, ['scopes' => $scopes, 'deadline' => $deadline, 'resource' => $context['resource']]);
+            $refresh = $this->access->issue($c, 'refresh', $minutes, $client, $g->family, ['scopes' => $scopes, 'deadline' => $deadline, 'resource' => $context['resource'], 'remember_agent' => $remember]);
             $this->access->log($c, 'oauth', $kind === 'code' ? 'token' : 'refresh', 200);
 
             return $this->json(['access_token' => $access, 'token_type' => 'Bearer', 'expires_in' => $accessMinutes * 60, 'refresh_token' => $refresh, 'scope' => implode(' ', $scopes)]);

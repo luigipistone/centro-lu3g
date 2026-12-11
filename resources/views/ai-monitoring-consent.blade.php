@@ -11,6 +11,12 @@
         @forelse($connections as $c)
         <label class="monitoring-panel flex gap-3 cursor-pointer"><input type="radio" name="connection_id" value="{{ $c->id }}" class="mt-1" required><span class="min-w-0"><strong>{{ $c->name }}</strong><span class="block monitoring-muted text-xs mt-1 break-words">Moduli: {{ implode(', ',json_decode($c->scopes,true)) }}</span><span class="block text-sm mt-2">Ambiti: {{ (json_decode($c->policy,true)['clients']['all']??false)?'Tutti i clienti consentiti':count(json_decode($c->policy,true)['clients']['ids']??[]).' clienti' }} · {{ (json_decode($c->policy,true)['projects']['all']??false)?'Tutti i progetti consentiti':count(json_decode($c->policy,true)['projects']['ids']??[]).' progetti' }}</span><span class="block monitoring-muted text-xs mt-1">Scade: {{ $c->expires_at }}</span></span></label>
         @empty <p class="monitoring-muted text-sm">Nessuna connessione compatibile. Creane una nella <a class="font-semibold underline" href="{{ route('monitoring.ai.manage') }}">gestione Monitoring</a>.</p> @endforelse
+        @if($connections->isNotEmpty())
+        <label class="monitoring-panel flex gap-3 cursor-pointer">
+            <input type="checkbox" name="remember_agent" value="1" class="mt-1">
+            <span><strong class="block">Ricorda agente fino a revoca</strong><span class="block monitoring-muted text-sm mt-1">Il consenso OAuth resta valido fino alla revoca o alla scadenza della connessione selezionata, senza ripeterlo ogni 30 giorni. I token di accesso restano validi al massimo 10 minuti, con rinnovo automatico sicuro. Qualsiasi modifica dei permessi richiede una nuova autorizzazione.</span></span>
+        </label>
+        @endif
         <div class="monitoring-actions"><button class="btn btn-primary" name="decision" value="allow" @disabled($connections->isEmpty())>Autorizza</button><button class="btn btn-outline" name="decision" value="deny" formnovalidate>Rifiuta</button></div>
     </form>
 </section>
