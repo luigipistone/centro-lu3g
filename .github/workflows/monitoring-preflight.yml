@@ -1,4 +1,4 @@
-name: Disable Monitoring email and bind Dotta portal
+name: Verify Dotta private portal in production
 on:
   push:
     branches: [monitoring-controlled-preflight-20261211]
@@ -11,7 +11,7 @@ jobs:
   preflight:
     runs-on: ubuntu-latest
     steps:
-      - name: Disable automatic Monitoring email only
+      - name: Verify production portal and unchanged capture
         uses: appleboy/ssh-action@v1.2.2
         with:
           host: ${{ secrets.PLESK_HOST }}
@@ -21,14 +21,22 @@ jobs:
           script: |
             set -euo pipefail
             cd /var/www/vhosts/lu3g.com/centro.lu3g.com
+            test "$(git -C /var/www/vhosts/lu3g.com/git/centro-lu3g rev-parse main)" = "8302318230737c58b951a0e350f805ff2e8a42c6"
             PHP=/opt/plesk/php/8.3/bin/php
-            "$PHP" artisan tinker --execute='if (!config("monitoring.capture.enabled") || config("monitoring.capture.interval_minutes")!==5) throw new RuntimeException("Unexpected capture config"); $c=App\Models\ApiConnection::findOrFail("01a26524-91e6-7272-914a-161d931a6da4"); if (!$c->enabled() || !in_array("monitoring:read",$c->scopes,true)) throw new RuntimeException("Unexpected connection"); Illuminate\Support\Facades\DB::table("monitoring_email_settings")->where("connection_id",$c->id)->update(["enabled"=>false]); echo "Monitoring connection email disabled";'
-            sed -i 's/^MONITORING_EMAIL_ENABLED=.*/MONITORING_EMAIL_ENABLED=false/' .env
-            grep -qx 'MONITORING_EMAIL_ENABLED=false' .env
-            if grep -q '^MONITORING_DOTTA_CONNECTION_ID=' .env; then
-              grep -qx 'MONITORING_DOTTA_CONNECTION_ID=01a26524-91e6-7272-914a-161d931a6da4' .env
-            else
-              printf '\nMONITORING_DOTTA_CONNECTION_ID=01a26524-91e6-7272-914a-161d931a6da4\n' >> .env
-            fi
-            "$PHP" artisan config:cache
-            "$PHP" artisan tinker --execute='if (config("monitoring.email.enabled") || !config("monitoring.capture.enabled") || config("monitoring.capture.interval_minutes")!==5) throw new RuntimeException("Unexpected config"); echo "Verified: email OFF; capture ON, 5 minutes";'
+            "$PHP" artisan tinker --execute='if (config("monitoring.email.enabled") || !config("monitoring.capture.enabled") || config("monitoring.capture.interval_minutes")!==5) throw new RuntimeException("Unexpected config"); $a=app(App\Services\MonitoringDottaAccess::class); $c=$a->connection(); if (!$c || $c->id!=="01a26524-91e6-7272-914a-161d931a6da4" || Illuminate\Support\Facades\DB::table("monitoring_email_settings")->where("connection_id",$c->id)->value("enabled")) throw new RuntimeException("Unexpected connection config"); $u=Illuminate\Support\Facades\DB::table("users")->where("email",App\Services\MonitoringAccess::EMAIL)->value("id"); echo "Connection valid; authorized modules=".count(App\Services\MonitoringAccess::allowedModules($c,$u))."; email OFF; capture ON (5 minutes); credential configured=".($a->credential()?"yes":"no");'
+            temp=$(mktemp -d)
+            trap 'rm -rf -- "$temp"' EXIT
+            base=https://centro.lu3g.com/monitoring/dotta
+            status=$(curl -sS -L --max-time 30 -o "$temp/page" -w '%{http_code}' "$base")
+            test "$status" = 200
+            grep -q 'Accesso privato' "$temp/page"
+            echo "Private portal login: HTTP $status"
+            code=$(curl -sS -L --max-time 30 -o "$temp/data" -w '%{http_code}' -H 'Accept: application/json' "$base/data/snapshot")
+            test "$code" = 401
+            echo "Unauthenticated snapshot: HTTP $code"
+            code=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' "$base/setup")
+            test "$code" = 302
+            echo "Unauthenticated setup: HTTP $code"
+            code=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' https://centro.lu3g.com/api/v1/monitoring/snapshot)
+            test "$code" = 401
+            echo "Ordinary Monitoring API still requires Bearer: HTTP $code"
