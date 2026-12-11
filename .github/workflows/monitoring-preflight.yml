@@ -1,4 +1,4 @@
-name: Verify remembered Monitoring OAuth consent in production
+name: Verify private browser remembered option online
 on:
   push:
     branches: [monitoring-controlled-preflight-20261211]
@@ -11,7 +11,7 @@ jobs:
   preflight:
     runs-on: ubuntu-latest
     steps:
-      - name: Verify remembered grant with rolled-back synthetic scope
+      - name: Verify dedicated login option and privacy boundaries
         uses: appleboy/ssh-action@v1.2.2
         with:
           host: ${{ secrets.PLESK_HOST }}
@@ -22,80 +22,18 @@ jobs:
           script: |
             set -euo pipefail
             cd /var/www/vhosts/lu3g.com/centro.lu3g.com
-            test "$(git -C /var/www/vhosts/lu3g.com/git/centro-lu3g rev-parse HEAD)" = "735dafa7406931794c173508c5803102c0ec28b9"
+            test "$(git -C /var/www/vhosts/lu3g.com/git/centro-lu3g rev-parse HEAD)" = "266e9cdb304df2606351299bb01aa5612f29703a"
             PHP=/opt/plesk/php/8.3/bin/php
             temp=$(mktemp -d)
             trap 'rm -rf -- "$temp"' EXIT
-            cat > "$temp/verify.php" <<'PHP'
-            <?php
-            require getcwd().'/vendor/autoload.php';
-            $app=require getcwd().'/bootstrap/app.php';
-            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-            use Illuminate\Support\Facades\DB;
-            use Illuminate\Http\Request;
-            use App\Services\AiMonitoringAccess;
-            use App\Services\MonitoringDottaAccess;
-            use App\Http\Controllers\AiMonitoringOAuthController;
-            use App\Http\Controllers\AiMonitoringMcpController;
-            use App\Http\Controllers\MonitoringController;
-            $base='https://centro.lu3g.com';
-            $app['url']->forceRootUrl($base);$app['url']->forceScheme('https');
-            $resource=$base.'/monitoring/ai/mcp';
-            $legacy=app(MonitoringDottaAccess::class)->connection();
-            if(!$legacy||!$legacy->enabled())exit(21);
-            $owner=App\Models\User::findOrFail($legacy->created_by);
-            $access=app(AiMonitoringAccess::class);$oauth=app(AiMonitoringOAuthController::class);
-            $id=null;$client=null;$ok=false;
-            DB::beginTransaction();
-            try {
-                // Synthetic connection with no client/project grants; all writes rolled back.
-                $id=$access->createOrUpdate($owner->id,['name'=>'Transient verification','modules'=>['clients'],'clients_all'=>false,'projects_all'=>false,'expires_at'=>now()->addDays(90)->toDateString(),'password'=>bin2hex(random_bytes(32))]);
-                $redirect='http://127.0.0.1:8765/callback';
-                $reg=$oauth->register(Request::create($base.'/monitoring/ai/oauth/register','POST',['client_name'=>'Transient verification','redirect_uris'=>[$redirect],'token_endpoint_auth_method'=>'none']));
-                if($reg->getStatusCode()!==201)throw new RuntimeException('registration');
-                $client=$reg->getData(true)['client_id'];
-                $verifier=bin2hex(random_bytes(32));
-                $params=['client_id'=>$client,'redirect_uri'=>$redirect,'response_type'=>'code','code_challenge'=>rtrim(strtr(base64_encode(hash('sha256',$verifier,true)),'+/','-_'),'='),'code_challenge_method'=>'S256','state'=>'transient','scope'=>'monitoring:read monitoring:clients:read','resource'=>$resource,'connection_id'=>$id,'decision'=>'allow','remember_agent'=>'1'];
-                $request=Request::create($base.'/monitoring/ai/oauth/authorize','POST',$params);
-                $request->setUserResolver(fn()=>$owner);
-                $consent=$oauth->authorize($request);
-                if($consent->getStatusCode()!==302)throw new RuntimeException('authorization');
-                parse_str(parse_url($consent->getTargetUrl(),PHP_URL_QUERY),$cb);
-                if(($cb['state']??null)!=='transient'||empty($cb['code']))throw new RuntimeException('authorization code');
-                $exchange=['client_id'=>$client,'grant_type'=>'authorization_code','code'=>$cb['code'],'redirect_uri'=>$redirect,'code_verifier'=>$verifier,'resource'=>$resource];
-                $bad=$oauth->token(Request::create($base.'/monitoring/ai/oauth/token','POST',array_replace($exchange,['code_verifier'=>str_repeat('x',64)])));
-                if($bad->getStatusCode()!==400)throw new RuntimeException('PKCE rejection');
-                $response=$oauth->token(Request::create($base.'/monitoring/ai/oauth/token','POST',$exchange));
-                if($response->getStatusCode()!==200)throw new RuntimeException('token exchange');
-                $tokens=$response->getData(true);
-                if($tokens['expires_in']!==600)throw new RuntimeException('access lifetime');
-                $grant=$access->grant($tokens['refresh_token'],'refresh');
-                if(!(json_decode($grant->context,true)['remember_agent']??false))throw new RuntimeException('remember opt-in');
-                $mcp=app(AiMonitoringMcpController::class);$controller=app(MonitoringController::class);
-                $rpc=function($token,$method,$params=[])use($resource,$mcp,$controller){
-                    $r=Request::create($resource,'POST',[],[],[],['HTTP_AUTHORIZATION'=>'Bearer '.$token,'CONTENT_TYPE'=>'application/json'],json_encode(['jsonrpc'=>'2.0','id'=>1,'method'=>$method,'params'=>$params]));
-                    $r->setRouteResolver(fn()=>app('router')->getRoutes()->getByName('monitoring.ai.mcp'));
-                    return $mcp->handle($r,$controller);
-                };
-                $list=$rpc($tokens['access_token'],'tools/list');
-                if($list->getStatusCode()!==200||count($list->getData(true)['result']['tools']??[])!==4)throw new RuntimeException('tools list');
-                $snap=$rpc($tokens['access_token'],'tools/call',['name'=>'centro_monitoring_snapshot','arguments'=>['modules'=>'clients']]);
-                $data=json_decode($snap->getData(true)['result']['content'][0]['text']??'',true);
-                if($snap->getStatusCode()!==200||($data['data']??null)!==[])throw new RuntimeException('empty authorized scope');
-                \Illuminate\Support\Carbon::setTestNow(now()->addDays(31));
-                if($rpc($tokens['access_token'],'tools/list')->getStatusCode()!==401)throw new RuntimeException('expired access');
-                $refresh=['client_id'=>$client,'grant_type'=>'refresh_token','refresh_token'=>$tokens['refresh_token'],'resource'=>$resource];
-                $new=$oauth->token(Request::create($base.'/monitoring/ai/oauth/token','POST',$refresh));
-                if($new->getStatusCode()!==200||$new->getData(true)['expires_in']!==600||$rpc($new->getData(true)['access_token'],'tools/list')->getStatusCode()!==200)throw new RuntimeException('refresh');
-                if($rpc($tokens['access_token'],'tools/list')->getStatusCode()!==401)throw new RuntimeException('old access not revoked');
-                $replay=$oauth->token(Request::create($base.'/monitoring/ai/oauth/token','POST',$refresh));
-                if($replay->getStatusCode()!==400||$rpc($new->getData(true)['access_token'],'tools/list')->getStatusCode()!==401)throw new RuntimeException('replay');
-                $ok=true;
-            } catch(Throwable){echo 'OAuth synthetic verification failed'.PHP_EOL;}
-            finally{\Illuminate\Support\Carbon::setTestNow();DB::rollBack();}
-            if(!$ok||!$id||DB::table('ai_monitoring_connections')->where('id',$id)->exists()||DB::table('ai_monitoring_oauth_clients')->where('id',$client)->exists()||DB::table('ai_monitoring_grants')->where('connection_id',$id)->exists()||DB::table('ai_monitoring_access_logs')->where('connection_id',$id)->exists())exit(22);
-            echo 'REMEMBER VERIFIED: access 10 minutes, refresh past 31 days, replay revokes family; synthetic rows rolled back'.PHP_EOL;
-            PHP
-            "$PHP" "$temp/verify.php"
-            test "$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' https://centro.lu3g.com/monitoring/ai/mcp)" = 401
-            "$PHP" artisan tinker --execute='if(config("monitoring.email.enabled") || !config("monitoring.capture.enabled") || config("monitoring.capture.interval_minutes")!==5) throw new RuntimeException("Unexpected monitoring flags"); echo "MCP protected and monitoring flags unchanged";'
+            base=https://centro.lu3g.com
+            for path in /monitoring/dotta /monitoring/ai/agents/11111111-1111-4111-8111-111111111111; do
+              test "$(curl -sS --max-time 30 -o "$temp/login" -w '%{http_code}' "$base$path")" = 200
+              grep -q 'Ricorda agente fino a revoca' "$temp/login"
+              grep -q 'name="remember_agent" value="1"' "$temp/login"
+              test "$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' -H 'Accept: application/json' "$base$path/data/snapshot")" = 401
+              echo "Dedicated login option verified; private data HTTP 401"
+            done
+            test "$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' "$base/monitoring/ai/mcp")" = 401
+            test "$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' "$base/dashboard")" = 302
+            "$PHP" artisan tinker --execute='if(config("monitoring.email.enabled") || !config("monitoring.capture.enabled") || config("monitoring.capture.interval_minutes")!==5 || !app(App\Services\MonitoringDottaAccess::class)->connection()) throw new RuntimeException("Unexpected flags"); echo "Dotta active, MCP and ordinary dashboard protected; capture 5m; email OFF";'
