@@ -211,4 +211,49 @@ class AiMonitoringTest extends TestCase
         $this->withCredentials()->withCookie(AiMonitoringAccess::COOKIE,$cookie2);
         $this->getJson("/monitoring/ai/agents/$two/data/snapshot".$query)->assertStatus(410);
     }
+    public function test_oauth_family_requires_new_consent_after_thirty_days(): void
+    {
+        [$owner] = $this->fixture();
+        $data = $this->data('Long duration', ['clients']);
+        $data['expires_at'] = now()->addDays(90)->toDateString();
+        $this->actingAs($owner)->post('/monitoring/ai/connections', $data)->assertRedirect(route('monitoring.ai.manage'));
+        $id = DB::table('ai_monitoring_connections')->where('name', 'Long duration')->value('id');
+        $redirect = 'http://127.0.0.1:8765/callback';
+        $client = $this->postJson('/monitoring/ai/oauth/register', ['client_name'=>'Lifetime test','redirect_uris'=>[$redirect],'token_endpoint_auth_method'=>'none'])->assertCreated()->json('client_id');
+        $verifier = str_repeat('x', 64);
+        $params = ['client_id'=>$client,'redirect_uri'=>$redirect,'response_type'=>'code','code_challenge'=>rtrim(strtr(base64_encode(hash('sha256',$verifier,true)),'+/','-_'),'='),'code_challenge_method'=>'S256','scope'=>'monitoring:read','resource'=>route('monitoring.ai.mcp')];
+        $response = $this->post('/monitoring/ai/oauth/authorize', $params+['connection_id'=>$id,'decision'=>'allow'])->assertRedirect();
+        parse_str(parse_url($response->headers->get('Location'),PHP_URL_QUERY),$callback);
+        $token = $this->postJson('/monitoring/ai/oauth/token',['client_id'=>$client,'grant_type'=>'authorization_code','code'=>$callback['code'],'redirect_uri'=>$redirect,'code_verifier'=>$verifier,'resource'=>route('monitoring.ai.mcp')])->assertOk()->json();
+        $deadline = json_decode(app(AiMonitoringAccess::class)->grant($token['refresh_token'],'refresh')->context,true)['deadline'];
+        $this->travelTo(\Carbon\Carbon::createFromTimestamp($deadline-300));
+        $refresh = ['client_id'=>$client,'grant_type'=>'refresh_token','refresh_token'=>$token['refresh_token'],'resource'=>route('monitoring.ai.mcp')];
+        $new = $this->postJson('/monitoring/ai/oauth/token',$refresh)->assertOk()->json();
+        $this->assertLessThanOrEqual(300,$new['expires_in']);
+        $this->assertSame($deadline,json_decode(app(AiMonitoringAccess::class)->grant($new['refresh_token'],'refresh')->context,true)['deadline']);
+        $this->travelTo(\Carbon\Carbon::createFromTimestamp($deadline+1));
+        $this->rpc($new['access_token'],'tools/list')->assertUnauthorized();
+        $this->postJson('/monitoring/ai/oauth/token',array_replace($refresh,['refresh_token'=>$new['refresh_token']]))->assertStatus(400)->assertJsonPath('error','invalid_grant');
+    }
+
+    public function test_batched_ai_snapshot_matches_individual_projection(): void
+    {
+        [$a,$b,$clients,$projects] = $this->fixture();
+        $task=(string)Str::uuid(); $dependency=(string)Str::uuid();
+        foreach([$task,$dependency] as $id) {
+            DB::table('tasks')->insert(['id'=>$id,'client_id'=>$clients[0],'project_id'=>$projects[0],'title'=>'Synthetic task','status'=>'todo']);
+            DB::table('task_assignees')->insert(['id'=>(string)Str::uuid(),'task_id'=>$id,'user_id'=>$a->id]);
+        }
+        DB::table('task_dependencies')->insert(['id'=>(string)Str::uuid(),'task_id'=>$task,'depends_on_task_id'=>$dependency]);
+        $agent=$this->create($a,'Batch test',['clients','projects','tasks']);
+        $cookie=$this->browser($agent);
+        $this->withCredentials()->withCookie(AiMonitoringAccess::COOKIE,$cookie);
+        $base="/monitoring/ai/agents/$agent/data";
+        $snapshot=$this->getJson($base.'/snapshot?modules=tasks,projects')->assertOk()->assertJsonCount(3,'data')->json('data');
+        foreach($snapshot as $row) {
+            $item=$this->getJson($base.'/items/'.$row['entity_type'].'/'.$row['entity_id'])->assertOk()->json('data.0');
+            $this->assertSame($item,$row);
+        }
+    }
+
 }

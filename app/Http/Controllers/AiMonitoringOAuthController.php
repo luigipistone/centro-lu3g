@@ -137,7 +137,7 @@ class AiMonitoringOAuthController extends Controller
         if (count($authorized) < 2 || array_diff($scopes, $authorized)) {
             return $this->error('invalid_scope');
         }
-        $code = $this->access->issue($c, 'code', 5, $client->id, null, ['challenge' => $p['code_challenge'], 'redirect_uri' => $p['redirect_uri'], 'scopes' => $authorized, 'resource' => route('monitoring.ai.mcp')]);
+        $code = $this->access->issue($c, 'code', 5, $client->id, null, ['challenge' => $p['code_challenge'], 'redirect_uri' => $p['redirect_uri'], 'scopes' => $authorized, 'resource' => route('monitoring.ai.mcp'), 'deadline' => min(now()->addDays(30)->timestamp, $c->expires_at->timestamp)]);
         $this->access->log($c, 'oauth', 'authorize', 200);
 
         return $this->callback($p, ['code' => $code]);
@@ -215,7 +215,6 @@ class AiMonitoringOAuthController extends Controller
             if ($kind === 'refresh') {
                 DB::table('ai_monitoring_grants')->where('family', $g->family)->where('kind', 'access')->delete();
             }
-            $access = $this->access->issue($c, 'access', 10, $client, $g->family, ['scopes' => $scopes, 'resource' => $context['resource']]);
             // Fixed family maximum lifetime from original consent: refresh never extends beyond it.
             $deadline = $context['deadline'] ?? min(now()->addDays(30)->timestamp, $c->expires_at->timestamp);
             $minutes = max(0, (int) floor(($deadline - now()->timestamp) / 60));
@@ -224,10 +223,12 @@ class AiMonitoringOAuthController extends Controller
 
                 return $this->error('invalid_grant');
             }
+            $accessMinutes = min(10, $minutes);
+            $access = $this->access->issue($c, 'access', $accessMinutes, $client, $g->family, ['scopes' => $scopes, 'resource' => $context['resource']]);
             $refresh = $this->access->issue($c, 'refresh', $minutes, $client, $g->family, ['scopes' => $scopes, 'deadline' => $deadline, 'resource' => $context['resource']]);
             $this->access->log($c, 'oauth', $kind === 'code' ? 'token' : 'refresh', 200);
 
-            return $this->json(['access_token' => $access, 'token_type' => 'Bearer', 'expires_in' => max(0, min(600, $c->expires_at->timestamp - now()->timestamp)), 'refresh_token' => $refresh, 'scope' => implode(' ', $scopes)]);
+            return $this->json(['access_token' => $access, 'token_type' => 'Bearer', 'expires_in' => $accessMinutes * 60, 'refresh_token' => $refresh, 'scope' => implode(' ', $scopes)]);
         });
     }
 

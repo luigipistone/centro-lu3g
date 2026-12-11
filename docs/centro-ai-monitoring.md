@@ -157,3 +157,34 @@ nuovi log/grant; nessuna cancellazione automatica di storico implementata.
 - SDK MCP 1.29.0: prova di interoperabilità su HTTP loopback riuscita, inclusa
   rotazione del token. Prova HTTPS e client proprietari rimangono da validare
   su ambiente autorizzato, non in questa fase locale.
+
+## Verifica finale MariaDB 10.5.29 (11 dicembre 2026)
+
+- Un'installazione da schema vuoto su MariaDB 10.5.29 si blocca nella migrazione
+  storica `2026_06_19_001000_create_company_documents_tables`: nome indice
+  `company_document_group_company_document_id_document_group_id_unique`
+  superiore a 64 caratteri (1059). Non modificata.
+- Per isolare Monitoring è stato materializzato uno schema di fixture senza
+  dati reali a partire dalle colonne/indici dello schema migrato SQLite,
+  con nomi compatibili nella sola fixture. Non è un dump della produzione
+  né una prova di tutte le migrazioni storiche. La nuova migrazione è stata
+  applicata realmente su MariaDB.
+- Rilevata e corretta la semantica MariaDB 10.5 dei primi TIMESTAMP non nulli
+  (ON UPDATE implicito): le scadenze della nuova migrazione usano DATETIME.
+  Nessuna modifica a migrazioni storiche o tabelle operative.
+- Suite Monitoring su fixture MariaDB: 21 test, 492 asserzioni superate;
+  regressione SQLite: 436 test, 4207 asserzioni. Test email con ID generati,
+  non assunzione errata di contatore AUTOINCREMENT ripristinato al rollback.
+- 7 proprietari, 19 connessioni nuove, Dotta sintetica separata, 1500 task:
+  8 acquisizioni totali (non 19), baseline 1.371 ms / 843 query / 36 MiB,
+  incrementale 1.049 ms / 840 query / 36 MiB, nessun errore.
+- 18 agenti simultanei più Dotta, 54 pagine, 4500 letture di task, ambiti
+  esatti. Dopo aver riusato la serializzazione batch solo nelle nuove
+  connessioni: 4,04 s complessivi, p50 460 ms, p95 2871 ms, massimo 3303 ms
+  (prima 20,39 s, p95 14508 ms). Fixture locale, non benchmark hosting.
+- Revoca concorrente: 1 agente rifiutato e 17 altri ancora autorizzati.
+- SDK MCP ufficiale: quattro tool, OAuth e rinnovo su MariaDB; due richieste
+  contemporanee con stesso refresh: una accettata, una rifiutata, famiglia
+  revocata. Il termine di 30 giorni è fissato al consenso originario;
+  accessi e refresh non oltrepassano il termine (o la scadenza connessione).
+  Nuovo consenso manuale necessario, senza ricreare la connessione.

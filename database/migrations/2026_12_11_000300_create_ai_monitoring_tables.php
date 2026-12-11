@@ -21,7 +21,8 @@ return new class extends Migration
             $t->text('policy');
             $t->string('password_hash');
             $t->uuid('version');
-            $t->timestamp('expires_at');
+            // MariaDB 10.5 can implicitly attach ON UPDATE to the first TIMESTAMP.
+            $t->dateTime('expires_at');
             $t->timestamp('revoked_at')->nullable();
             $t->timestamp('last_access_at')->nullable();
             $t->timestamps();
@@ -31,7 +32,7 @@ return new class extends Migration
             $t->uuid('id')->primary();
             $t->string('name', 120);
             $t->text('redirect_uris');
-            $t->timestamp('created_at');
+            $t->dateTime('created_at');
         });
         Schema::create('ai_monitoring_grants', function (Blueprint $t) {
             $t->string('digest', 64)->primary();
@@ -41,7 +42,7 @@ return new class extends Migration
             $t->string('kind', 16);
             $t->string('fingerprint', 64);
             $t->text('context')->nullable();
-            $t->timestamp('expires_at')->index();
+            $t->dateTime('expires_at')->index();
             $t->timestamp('used_at')->nullable();
         });
         Schema::create('ai_monitoring_access_logs', function (Blueprint $t) {
@@ -50,7 +51,7 @@ return new class extends Migration
             $t->string('channel', 16);
             $t->string('operation', 24);
             $t->unsignedSmallInteger('status');
-            $t->timestamp('created_at');
+            $t->dateTime('created_at');
         });
     }
 

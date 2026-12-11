@@ -51,23 +51,24 @@ class MonitoringEmailPaginationTest extends TestCase
         $this->artisan('monitoring:capture')->assertSuccessful();
         $fingerprint = $snapshot['fingerprint'];
         // First page disappears from view; later pages must still be processed.
+        $eventIds = [];
         for ($i = 0; $i < 305; $i++) {
-            DB::table('monitoring_events')->insert(['connection_id' => $c->id, 'module' => 'clients', 'entity_id' => $i < 100 ? $hidden : $ids[$i-100], 'event_type' => 'updated', 'changed_fields' => '[]', 'changed_at' => now()]);
+            $eventIds[] = DB::table('monitoring_events')->insertGetId(['connection_id' => $c->id, 'module' => 'clients', 'entity_id' => $i < 100 ? $hidden : $ids[$i-100], 'event_type' => 'updated', 'changed_fields' => '[]', 'changed_at' => now()]);
         }
         $events = $service->preview($c, 'events');
         $this->assertSame(205, $events['manifest']['total_records']);
         $this->assertSame(100, $events['manifest']['suppressed_out_of_scope_events']);
-        $this->assertSame(305, $events['last_event_id']);
-        $this->assertSame(range(101, 305), array_map('intval', array_column($events['data']['data'], 'event_id')));
+        $this->assertSame((int) $eventIds[304], $events['last_event_id']);
+        $this->assertSame(array_map('intval', array_slice($eventIds, 100)), array_map('intval', array_column($events['data']['data'], 'event_id')));
         config(['monitoring.email.enabled' => true, 'monitoring.email.from' => 'monitoring@lu3g.it', 'monitoring.email.smtp.host' => 'example.invalid', 'monitoring.email.smtp.username' => 'test', 'monitoring.email.smtp.password' => 'test']);
         DB::table('monitoring_email_settings')->insert(['connection_id' => $c->id, 'enabled' => true]);
         $identity = ['connection_id' => $c->id, 'kind' => 'events'];
-        DB::table('monitoring_email_deliveries')->insert([...$identity, 'fingerprint' => $fingerprint, 'last_event_id' => 50]);
+        DB::table('monitoring_email_deliveries')->insert([...$identity, 'fingerprint' => $fingerprint, 'last_event_id' => $eventIds[49]]);
         $mailer = \Mockery::mock();
         $mailer->shouldReceive('raw')->once()->andReturn(null);
         Mail::shouldReceive('build')->once()->andReturn($mailer);
         $service->deliver($c, 'events');
-        $this->assertDatabaseHas('monitoring_email_deliveries', [...$identity, 'last_event_id' => 50, 'error_code' => 'delivery_failed']);
+        $this->assertDatabaseHas('monitoring_email_deliveries', [...$identity, 'last_event_id' => $eventIds[49], 'error_code' => 'delivery_failed']);
         DB::table('monitoring_email_deliveries')->where($identity)->update(['last_attempt_at' => now()->subHour()]);
         $message = \Mockery::mock();
         foreach (['from', 'to', 'subject'] as $method) $message->shouldReceive($method)->once()->andReturnSelf();
@@ -77,11 +78,11 @@ class MonitoringEmailPaginationTest extends TestCase
         $successful->shouldReceive('raw')->once()->andReturnUsing(function ($body, $callback) use ($message) { $callback($message); return new \stdClass(); });
         Mail::shouldReceive('build')->once()->andReturn($successful);
         $service->deliver($c, 'events');
-        $this->assertDatabaseHas('monitoring_email_deliveries', [...$identity, 'last_event_id' => 305, 'error_code' => null, 'dedupe_key' => '305']);
+        $this->assertDatabaseHas('monitoring_email_deliveries', [...$identity, 'last_event_id' => $eventIds[304], 'error_code' => null, 'dedupe_key' => (string) $eventIds[304]]);
         $this->assertSame(205, $attachments['centro-monitoring.json']['total_records']);
         $service->deliver($c, 'events'); // No duplicate.
-        DB::table('monitoring_events')->insert(['connection_id' => $c->id, 'module' => 'clients', 'entity_id' => $hidden, 'event_type' => 'updated', 'changed_fields' => '[]', 'changed_at' => now()]);
+        $hiddenEvent = DB::table('monitoring_events')->insertGetId(['connection_id' => $c->id, 'module' => 'clients', 'entity_id' => $hidden, 'event_type' => 'updated', 'changed_fields' => '[]', 'changed_at' => now()]);
         $service->deliver($c, 'events'); // Hidden-only page advances without email.
-        $this->assertDatabaseHas('monitoring_email_deliveries', [...$identity, 'last_event_id' => 306]);
+        $this->assertDatabaseHas('monitoring_email_deliveries', [...$identity, 'last_event_id' => $hiddenEvent]);
     }
 }

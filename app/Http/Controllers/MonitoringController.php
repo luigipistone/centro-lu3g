@@ -129,9 +129,15 @@ class MonitoringController extends Controller
             }
             if (!$task && (isset($filters['assigned_to_me']) || isset($filters['followed_by_me']))) $q->whereRaw('1 = 0');
             if ($i === $position[0]) $q->where('id', '>', $position[1]);
-            foreach ($q->orderBy('id')->limit($limit + 1)->get() as $row) {
+            $rows = $q->orderBy('id')->limit($limit + 1)->get();
+            // New multi-agent reads use the existing capture batch projection.
+            // Legacy Monitoring/Bearer and Dotta serialization remains unchanged.
+            $loaded = $c instanceof \App\Models\AiMonitoringContext && $rows->isNotEmpty()
+                ? app(\App\Services\MonitoringCaptureBatch::class)->load($c,$module,$rows->take(max(0,$limit-count($data))),$user,MonitoringAccess::role($user),MonitoringAccess::allowedModules($c,$user))
+                : [];
+            foreach ($rows as $row) {
                 if (count($data) === $limit) return response()->json($this->envelope($data, Crypt::encryptString(json_encode(['fingerprint' => $fingerprint, 'position' => $next, 'watermark' => $watermark]))) + ['events_cursor' => $watermark]);
-                $data[] = $this->records->serialize($c, $module, $row, $user);
+                $data[] = $this->records->serialize($c, $module, $row, $user, $loaded[$row->id] ?? null);
                 $next = [$i, $row->id];
             }
         }
