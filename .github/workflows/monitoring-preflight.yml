@@ -1,4 +1,4 @@
-name: Monitoring complete feed verification
+name: Disable Monitoring email and bind Dotta portal
 on:
   push:
     branches: [monitoring-controlled-preflight-20261211]
@@ -11,7 +11,7 @@ jobs:
   preflight:
     runs-on: ubuntu-latest
     steps:
-      - name: Verify all authorized pages and deliver corrected snapshot
+      - name: Disable automatic Monitoring email only
         uses: appleboy/ssh-action@v1.2.2
         with:
           host: ${{ secrets.PLESK_HOST }}
@@ -21,63 +21,14 @@ jobs:
           script: |
             set -euo pipefail
             cd /var/www/vhosts/lu3g.com/centro.lu3g.com
-            test "$(git -C /var/www/vhosts/lu3g.com/git/centro-lu3g rev-parse main)" = "5c7b6b999ae837cfb7089063367a09e51564582a"
             PHP=/opt/plesk/php/8.3/bin/php
-            temp=$(mktemp -d)
-            trap 'rm -rf -- "$temp"' EXIT
-            cat > "$temp/check.php" <<'PHP'
-            <?php
-            require getcwd().'/vendor/autoload.php';
-            $app=require getcwd().'/bootstrap/app.php';
-            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-            use Illuminate\Support\Facades\DB;
-            use Illuminate\Support\Facades\Cache;
-            use App\Models\ApiConnection;
-            use App\Services\MonitoringAccess;
-            use App\Services\MonitoringEmail;
-            use App\Services\MonitoringRecords;
-            $id='01a26524-91e6-7272-914a-161d931a6da4';
-            if (!config('monitoring.capture.enabled') || !config('monitoring.email.enabled') || config('monitoring.capture.interval_minutes') !== 5) exit(2);
-            $c=ApiConnection::findOrFail($id);
-            if (!$c->enabled() || DB::table('monitoring_email_settings')->where('enabled',true)->pluck('connection_id')->all()!==[$id]) exit(3);
-            $user=DB::table('users')->where('email',MonitoringAccess::EMAIL)->value('id');
-            $modules=MonitoringAccess::allowedModules($c,$user);
-            if(count($modules)!==25)exit(4);
-            $lock=Cache::lock('monitoring:email',300);
-            if(!$lock->get())exit(5);
-            try{
-                $start=microtime(true);
-                $service=app(MonitoringEmail::class);
-                $r=$service->preview($c,'snapshot');
-                $m=$r['manifest'];
-                if(!$m['complete']||$m['has_more']||$m['truncated']||$m['total_records']<100||$m['module_counts']['tasks']<1||$m['module_counts']['projects']<1||count($m['module_counts'])!==count($modules))exit(6);
-                $counts=array_fill_keys($modules,0);
-                $seen=[];
-                $size=strlen(json_encode($m,JSON_THROW_ON_ERROR));
-                foreach($r['parts'] as $name=>$part){
-                    if($part['report_id']!==$m['report_id']||count($part['data'])>100)exit(7);
-                    $size+=strlen(json_encode($part,JSON_THROW_ON_ERROR));
-                    foreach($part['data'] as $row){
-                        $module=$part['module'];
-                        if($module!==$row['entity_type']||isset($seen[$module][$row['entity_id']]))exit(8);
-                        $seen[$module][$row['entity_id']]=true;
-                        $counts[$module]++;
-                        if(array_intersect(array_keys($row['details']??[]),['password','password_encrypted','encrypted_database_password','notes','description','body','log','token','secret','credential','api_key']))exit(9);
-                    }
-                }
-                foreach($modules as $module){
-                    $expected=app(MonitoringRecords::class)->query($c,$module)->pluck('id')->all();
-                    if(count($expected)!==$counts[$module]||array_diff($expected,array_keys($seen[$module]??[]))||$counts[$module]!==$m['module_counts'][$module])exit(10);
-                }
-                if(array_sum($counts)!==$m['total_records']||count($r['parts'])!==$m['total_parts'])exit(11);
-                echo 'SNAPSHOT VERIFIED '.json_encode(['counts'=>$counts,'report_id'=>$m['report_id'],'records'=>$m['total_records'],'parts'=>$m['total_parts'],'bytes'=>$size,'redacted'=>$m['redacted_records'],'unavailable'=>$m['unavailable_sources'],'ms'=>round((microtime(true)-$start)*1000),'memory_mib'=>round(memory_get_peak_usage(true)/1048576,1)],JSON_THROW_ON_ERROR).PHP_EOL;
-                $ev=$service->preview($c,'events')['manifest'];
-                if(!$ev['complete'])exit(12);
-                echo 'EVENT CURSOR VERIFIED '.json_encode(['from'=>$ev['event_cursor_from'],'to'=>$ev['event_cursor_to'],'watermark'=>$ev['event_watermark'],'records'=>$ev['total_records'],'parts'=>$ev['total_parts'],'suppressed'=>$ev['suppressed_out_of_scope_events']],JSON_THROW_ON_ERROR).PHP_EOL;
-                $service->deliver($c,'snapshot');
-                $d=DB::table('monitoring_email_deliveries')->where('connection_id',$id)->where('kind','snapshot')->first();
-                if(!$d||$d->error_code||!$d->last_success_at||$d->dedupe_key!=='v2:'.now('Europe/Rome')->toDateString())exit(13);
-                echo 'CORRECTED SNAPSHOT SMTP ACCEPTED at='.$d->last_success_at.PHP_EOL;
-            }finally{$lock->release();}
-            PHP
-            "$PHP" "$temp/check.php"
+            "$PHP" artisan tinker --execute='if (!config("monitoring.capture.enabled") || config("monitoring.capture.interval_minutes")!==5) throw new RuntimeException("Unexpected capture config"); $c=App\Models\ApiConnection::findOrFail("01a26524-91e6-7272-914a-161d931a6da4"); if (!$c->enabled() || !in_array("monitoring:read",$c->scopes,true)) throw new RuntimeException("Unexpected connection"); Illuminate\Support\Facades\DB::table("monitoring_email_settings")->where("connection_id",$c->id)->update(["enabled"=>false]); echo "Monitoring connection email disabled";'
+            sed -i 's/^MONITORING_EMAIL_ENABLED=.*/MONITORING_EMAIL_ENABLED=false/' .env
+            grep -qx 'MONITORING_EMAIL_ENABLED=false' .env
+            if grep -q '^MONITORING_DOTTA_CONNECTION_ID=' .env; then
+              grep -qx 'MONITORING_DOTTA_CONNECTION_ID=01a26524-91e6-7272-914a-161d931a6da4' .env
+            else
+              printf '\nMONITORING_DOTTA_CONNECTION_ID=01a26524-91e6-7272-914a-161d931a6da4\n' >> .env
+            fi
+            "$PHP" artisan config:cache
+            "$PHP" artisan tinker --execute='if (config("monitoring.email.enabled") || !config("monitoring.capture.enabled") || config("monitoring.capture.interval_minutes")!==5) throw new RuntimeException("Unexpected config"); echo "Verified: email OFF; capture ON, 5 minutes";'
