@@ -12,9 +12,10 @@ return [
     'email' => [
         'enabled' => env('MONITORING_EMAIL_ENABLED', false),
         'from' => env('MONITORING_EMAIL_FROM'),
+        'source' => env('MONITORING_SMTP_SOURCE', 'dedicated'),
         'smtp' => [
             'transport' => 'smtp',
-            'scheme' => 'smtps',
+            'scheme' => env('MONITORING_SMTP_SCHEME', 'smtps'),
             'host' => env('MONITORING_SMTP_HOST'),
             'port' => (int) env('MONITORING_SMTP_PORT', 465),
             'username' => env('MONITORING_SMTP_USERNAME'),

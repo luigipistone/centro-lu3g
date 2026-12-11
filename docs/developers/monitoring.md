@@ -166,8 +166,17 @@ preferenza della connessione e MONITORING_EMAIL_ENABLED=true nel
 configurato ambiente autorizzato. Configurare MONITORING_EMAIL_FROM
 (indirizzo aziendale @lu3g.it), MONITORING_SMTP_HOST, PORT, USERNAME,
 PASSWORD tramite secret/config protetta (nomi completi MONITORING_SMTP_PORT,
-MONITORING_SMTP_USERNAME, MONITORING_SMTP_PASSWORD). Il mailer dedicato
-SMTPS non modifica quello esistente. Nessuna variabile configurata ora.
+MONITORING_SMTP_USERNAME, MONITORING_SMTP_PASSWORD). Il mailer dedicato non modifica quello esistente; richiede TLS.
+Per usare un account aziendale già autorizzato nel Centro senza duplicare
+la sua password, impostare MONITORING_SMTP_SOURCE=centro e il mittente
+esatto in MONITORING_EMAIL_FROM. Il resolver legge in sola lettura
+solo il mittente SMTP attivo corrispondente all'account autenticato,
+con TLS obbligatorio (465 SMTPS o 587 STARTTLS). Con source=dedicated
+è disponibile il trasporto separato via variabili dedicate.
+Il comando monitoring:email-test richiede l'ID della connessione e
+--preview-hash con l'hash SHA-256 di data e has_more dell'anteprima
+JSON verificata. Accetta un solo tentativo per connessione, anche
+quando entrambi i flag automatici restano false. Non viene schedulato.
 
 Snapshot mattutino 08:00 Europe/Rome (massimo 100 record, has_more segnala
 troncamento); eventi ogni ora (batch 100, cursore persistente); health

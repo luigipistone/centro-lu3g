@@ -55,9 +55,10 @@ class MonitoringEmail
     public function deliver(ApiConnection $c, string $kind): void
     {
         if (!config('monitoring.email.enabled') || !DB::table('monitoring_email_settings')->where('connection_id', $c->id)->where('enabled', true)->exists()) return;
-        $from = config('monitoring.email.from');
-        $smtp = config('monitoring.email.smtp');
-        if (!filter_var($from, FILTER_VALIDATE_EMAIL) || !str_ends_with(strtolower($from), '@lu3g.it') || !$smtp['host'] || !$smtp['username'] || !$smtp['password']) return;
+        $transport = app(MonitoringSmtpTransport::class)->resolve();
+        if (!$transport) return;
+        $from = $transport['from'];
+        $smtp = $transport['smtp'];
         $report = $this->preview($c, $kind);
         $data = $report['data']['data'];
         $fingerprint = $report['fingerprint'];
