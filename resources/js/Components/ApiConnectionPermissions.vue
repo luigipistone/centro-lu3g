@@ -24,6 +24,15 @@ function supported(key, action) {
                 </tr></tbody>
             </table>
             <label class="mt-3 flex items-center gap-2 text-sm"><input v-model="connection.scopes" type="checkbox" value="webhooks:write" :disabled="disabled" />Gestisci webhook</label>
+            <div v-if="connection.kind === 'general' && (!connection.id || connection.scopes.includes('monitoring:read'))" class="mt-3 space-y-2">
+                <button type="button" class="btn btn-outline" :disabled="disabled" @click="connection.scopes = ['monitoring:read']">Configura monitoraggio Dotta (sola lettura)</button>
+                <div v-if="connection.scopes.includes('monitoring:read')">
+                    <p class="text-xs">Utente di riferimento: luigi.pistone@lu3g.it. Seleziona i moduli e gli ambiti autorizzati.</p>
+                    <label v-for="(label, key) in {clients:'Clienti',projects:'Progetti',tasks:'Task',calendar:'Calendario',holidays:'Festività',availability:'Indisponibilità',requests:'Richieste Gmail',inventory:'Inventario assegnato',comments:'Metadati commenti',notifications:'Notifiche task',services:'Servizi',documents:'Documenti (metadati)',airmail:'Airmail',video:'Conversioni video',smtp:'Job SMTP',smtp_tests:'Test SMTP',testing_sites:'Gestione siti di test',ai_agency:'Agenzia AI',backups:'Backup',report_sync:'Report Sync',editorial:'Social, newsletter e SEO',licenses:'Licenze',password_summary:'Password (solo conteggi)',wordpress:'Provisioning WordPress',figma:'Figma (stato analisi)'}" :key="key" class="flex items-center gap-2 text-sm">
+                        <input v-model="connection.scopes" type="checkbox" :value="'monitoring:'+key+':read'" :disabled="disabled" />{{ label }}
+                    </label>
+                </div>
+            </div>
         </fieldset>
         <fieldset v-if="connection.kind === 'general'" class="min-w-0">
             <legend class="mb-2 text-sm font-semibold">Ambiti autorizzati</legend>

@@ -25,7 +25,7 @@ class ApiConnectionController extends Controller
             'clients' => DB::table('clients')->orderBy('name')->get(['id', 'name', 'active']),
             'projects' => DB::table('projects')->orderBy('name')->get(['id', 'name', 'client_id', 'status']),
             'scopes' => IntegrationApiController::SCOPES,
-            'general_scopes' => CommonApiAccess::SCOPES,
+            'general_scopes' => [...CommonApiAccess::SCOPES, ...\App\Services\MonitoringAccess::SCOPES],
             'users' => DB::table('users')->where('account_status', 'active')->orderBy('name')->get(['id', 'name']),
             'webhooks' => DB::table('api_webhooks')->get(['id', 'connection_id', 'task_id', 'url', 'active'])->concat(DB::table('api_subscriptions')->get(['id', 'connection_id', 'url', 'active'])),
             'deliveries' => DB::table('api_webhook_deliveries')->orderByDesc('created_at')->limit(50)->get(['id', 'webhook_id', 'status', 'attempts', 'http_status', 'updated_at'])
@@ -59,8 +59,9 @@ class ApiConnectionController extends Controller
     {
         $this->authorizeAdmin($r);
         $c = ApiConnection::findOrFail($id);
-        $p = $r->validate(['scopes' => 'required|array', 'scopes.*' => [Rule::in($c->kind === 'general' ? CommonApiAccess::SCOPES : IntegrationApiController::SCOPES)]]);
+        $p = $r->validate(['scopes' => 'required|array', 'scopes.*' => [Rule::in($c->kind === 'general' ? [...CommonApiAccess::SCOPES, ...\App\Services\MonitoringAccess::SCOPES] : IntegrationApiController::SCOPES)]]);
         if ($c->kind === 'general') {
+            \App\Services\MonitoringAccess::validateScopes($p['scopes'], $c->scopes);
             $p['site'] = $this->generalSite($r->exists('site') ? $r->input('site') : $c->site, $p['scopes']);
         }
         if ($c->kind === 'general' && $r->has('access_policy')) {
@@ -106,8 +107,9 @@ class ApiConnectionController extends Controller
     private function storeGeneral(Request $r)
     {
         $p = $r->validate(['name' => 'required|string|max:120',
-            'scopes' => 'required|array|min:1', 'scopes.*' => [Rule::in(CommonApiAccess::SCOPES)],
+            'scopes' => 'required|array|min:1', 'scopes.*' => [Rule::in([...CommonApiAccess::SCOPES, ...\App\Services\MonitoringAccess::SCOPES])],
             'expires_at' => 'required|date|after:today|before_or_equal:'.now()->addYear()->toDateString()]);
+        \App\Services\MonitoringAccess::validateScopes($p['scopes']);
         $p['site'] = $this->generalSite($r->input('site'), $p['scopes']);
         $p['access_policy'] = $this->policy($r);
 

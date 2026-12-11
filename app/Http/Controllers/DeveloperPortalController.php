@@ -10,7 +10,7 @@ class DeveloperPortalController extends Controller
 {
     public const RESOURCES = ['clients' => 'Clienti', 'projects' => 'Progetti', 'tasks' => 'Task', 'comments' => 'Commenti', 'users' => 'Utenti', 'absences' => 'Assenze', 'services' => 'Servizi', 'holidays' => 'Festività'];
 
-    public const GUIDES = ['introduction' => 'Introduzione', 'authentication' => 'Autenticazione', 'permissions' => 'Permessi e ambiti', 'writes' => 'Creare e modificare', 'pagination' => 'Paginazione e filtri', 'errors' => 'Errori e limiti', 'availability' => 'Disponibilità e smart working', 'webhooks' => 'Webhook'];
+    public const GUIDES = ['introduction' => 'Introduzione', 'authentication' => 'Autenticazione', 'permissions' => 'Permessi e ambiti', 'writes' => 'Creare e modificare', 'pagination' => 'Paginazione e filtri', 'errors' => 'Errori e limiti', 'availability' => 'Disponibilità e smart working', 'webhooks' => 'Webhook', 'monitoring' => 'Monitoraggio Dotta'];
 
     public function show(string $page = 'introduction')
     {
@@ -19,7 +19,7 @@ class DeveloperPortalController extends Controller
         $content = $resource ? $this->resourceGuide($page) : file_get_contents(base_path('docs/developers/'.$page.'.md'));
         $example = $page === 'writes'
             ? ['curl --fail-with-body -X POST', '--header "Authorization: Bearer $CENTRO_TOKEN"', '--header "Content-Type: application/json"', '--header "Idempotency-Key: OPERAZIONE-UNIVOCA"', "--data '{\"name\":\"CLIENTE ESEMPIO\"}'", '"https://centro.lu3g.com/api/v1/clients"']
-            : ['curl --fail-with-body', '--header "Authorization: Bearer $CENTRO_TOKEN"', '"https://centro.lu3g.com/api/v1/'.($resource ? $page.'?per_page=50&page=1' : 'me').'"'];
+            : ['curl --fail-with-body', '--header "Authorization: Bearer $CENTRO_TOKEN"', '"https://centro.lu3g.com/api/v1/'.($resource ? $page.'?per_page=50&page=1' : ($page === 'monitoring' ? 'monitoring/snapshot' : 'me')).'"'];
 
         return view('developers', ['page' => $page, 'title' => self::GUIDES[$page] ?? self::RESOURCES[$page], 'guides' => self::GUIDES,
             'resources' => self::RESOURCES, 'resource' => $resource,

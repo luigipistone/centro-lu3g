@@ -430,3 +430,13 @@ Artisan::command('centro:import-1password-csv
 
 Schedule::command('centro:backup weekly')->weeklyOn(1, '03:00');
 Schedule::command('centro:backup monthly')->monthlyOn(1, '03:30');
+
+// Isolated read-only polling; scheduling is explicitly opt-in.
+Schedule::command('monitoring:capture')
+    ->cron(config('monitoring.capture.interval_minutes', 5) === 60 ? '0 * * * *' : '*/'.config('monitoring.capture.interval_minutes', 5).' * * * *')
+    ->when(fn () => config('monitoring.capture.enabled') === true)
+    ->withoutOverlapping(5)->runInBackground();
+
+Schedule::command('monitoring:email snapshot')->dailyAt('08:00')->timezone('Europe/Rome')->when(fn () => config('monitoring.email.enabled') === true)->withoutOverlapping(5)->runInBackground();
+Schedule::command('monitoring:email events')->hourly()->when(fn () => config('monitoring.email.enabled') === true)->withoutOverlapping(5)->runInBackground();
+Schedule::command('monitoring:email health')->hourlyAt(15)->when(fn () => config('monitoring.email.enabled') === true)->withoutOverlapping(5)->runInBackground();

@@ -4,6 +4,7 @@ import axios from 'axios';
 import AppSelect from '@/Components/AppSelect.vue';
 import AppDateInput from '@/Components/AppDateInput.vue';
 import Modal from '@/Components/Modal.vue';
+import MonitoringEmailSettings from '@/Components/MonitoringEmailSettings.vue';
 import ApiConnectionPermissions from '@/Components/ApiConnectionPermissions.vue';
 import { Plus, Copy, Check, KeyRound, BookOpen, Download, RefreshCw, Unplug, Save, X, ChevronDown } from '@lucide/vue';
 
@@ -80,6 +81,7 @@ onMounted(() => run(load));
                     <ApiConnectionPermissions :connection="draft" :data="data" :disabled="!active(c) || busy" />
                     <div v-if="c.kind === 'general'" class="mt-5"><label :for="'api-site-' + c.id" class="form-label">Sito HTTPS per webhook{{ draft.scopes.includes('webhooks:write') ? '' : ' (facoltativo)' }}</label><input :id="'api-site-' + c.id" v-model="draft.site" type="url" class="form-control" :required="draft.scopes.includes('webhooks:write')" :disabled="!active(c) || busy" /></div>
                     <p v-else class="mt-4 text-sm break-all">{{ c.site }} · {{ name(data.projects, c.project_id) }}</p>
+                    <MonitoringEmailSettings v-if="active(c) && c.scopes.includes('monitoring:read')" :connection-id="c.id" />
                     <p v-if="error" role="alert" class="mt-3 text-sm text-red-600">{{ error }}</p>
                     <footer class="editor-footer"><button type="button" class="btn btn-outline" :disabled="busy" @click="closeEditor">{{ active(c) ? 'Annulla' : 'Chiudi' }}</button><button v-if="active(c)" class="btn btn-primary" :disabled="busy"><Save class="h-4 w-4" />{{ busy ? 'Salvataggio…' : 'Salva modifiche' }}</button></footer>
                 </form>

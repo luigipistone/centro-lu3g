@@ -1,0 +1,178 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Services\MonitoringAccess;
+use App\Services\MonitoringCapture;
+use App\Services\MonitoringRecords;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
+
+class MonitoringController extends Controller
+{
+    public function __construct(private MonitoringAccess $access, private MonitoringRecords $records) {}
+
+    public function openapi()
+    {
+        $schemas = [];
+        $paths = [];
+        $responses = ['401' => ['description' => 'Token non valido'], '403' => ['description' => 'Scope mancante'], '404' => ['description' => 'Risorsa inesistente o fuori ambito'], '422' => ['description' => 'Parametri non validi'], '429' => ['description' => 'Limite richieste superato']];
+        $nullableString = ['type' => 'string', 'nullable' => true];
+        $nullableBoolean = ['type' => 'boolean', 'nullable' => true];
+        $itemProperties = [
+            'entity_type' => ['type' => 'string', 'enum' => MonitoringAccess::MODULES],
+            'entity_id' => ['type' => 'string'],
+            'title' => $nullableString, 'client_id' => $nullableString, 'project_id' => $nullableString,
+            'status' => $nullableString, 'priority' => $nullableString, 'due_at' => $nullableString,
+            'assigned_to_me' => $nullableBoolean, 'followed_by_me' => $nullableBoolean,
+            'blocked' => $nullableBoolean, 'blocker_reason' => $nullableString, 'last_activity_at' => $nullableString,
+            'url' => $nullableString, 'details' => ['type' => 'object', 'description' => 'Proiezione specifica del modulo; vedere la tabella campi nel portale.', 'additionalProperties' => true],
+        ];
+        $schemas['MonitoringItem'] = ['type' => 'object', 'required' => array_keys($itemProperties), 'properties' => $itemProperties];
+        $schemas['MonitoringEvent'] = ['type' => 'object', 'required' => ['entity_type', 'entity_id', 'event_id', 'event_type', 'changed_at', 'changed_fields'], 'properties' => $itemProperties + ['event_id' => ['type' => 'string'], 'event_type' => ['type' => 'string'], 'changed_at' => ['type' => 'string', 'format' => 'date-time'], 'changed_fields' => ['type' => 'array', 'items' => ['type' => 'string']]]];
+        $schemas['MonitoringEnvelope'] = ['type' => 'object', 'required' => ['schema_version', 'generated_at', 'timezone', 'next_cursor', 'has_more', 'data'], 'properties' => [
+            'schema_version' => ['type' => 'string', 'enum' => ['1.0']],
+            'generated_at' => ['type' => 'string', 'format' => 'date-time'],
+            'timezone' => ['type' => 'string', 'enum' => ['Europe/Rome']],
+            'next_cursor' => ['type' => 'string', 'nullable' => true],
+            'events_cursor' => ['type' => 'string', 'nullable' => true],
+            'has_more' => ['type' => 'boolean'],
+            'data' => ['type' => 'array', 'items' => ['type' => 'object', 'additionalProperties' => true]],
+        ]];
+        foreach (['snapshot', 'events', 'health', 'items/{type}/{id}'] as $endpoint) {
+            $schemaName = match ($endpoint) { 'events' => 'MonitoringEventsEnvelope', 'health' => 'MonitoringEnvelope', default => 'MonitoringItemsEnvelope' };
+            if ($schemaName !== 'MonitoringEnvelope') {
+                $schemas[$schemaName] = $schemas['MonitoringEnvelope'];
+                $schemas[$schemaName]['properties']['data']['items'] = ['$ref' => '#/components/schemas/'.($endpoint === 'events' ? 'MonitoringEvent' : 'MonitoringItem')];
+            }
+            $params = [];
+            $fields = match ($endpoint) {
+                'snapshot' => ['modules', 'from', 'to', 'limit', 'cursor', 'status', 'priority', 'client_id', 'project_id', 'updated_since', 'assigned_to_me', 'followed_by_me'],
+                'events' => ['modules', 'cursor', 'limit'], 'health' => ['modules'], default => [],
+            };
+            foreach ($fields as $field) {
+                $schema = match ($field) {
+                    'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100],
+                    'from', 'to' => ['type' => 'string', 'format' => 'date'],
+                    'updated_since' => ['type' => 'string', 'format' => 'date-time'],
+                    'assigned_to_me', 'followed_by_me' => ['type' => 'integer', 'enum' => [0, 1]],
+                    default => ['type' => 'string'],
+                };
+                $params[] = ['name' => $field, 'in' => 'query', 'schema' => $schema];
+            }
+            if (str_starts_with($endpoint, 'items')) foreach (['type', 'id'] as $field) $params[] = ['name' => $field, 'in' => 'path', 'required' => true, 'schema' => ['type' => 'string']];
+            $paths['/monitoring/'.$endpoint]['get'] = ['summary' => 'Monitoraggio Dotta: '.$endpoint, 'description' => 'Richiede monitoring:read e scope dei moduli dedicati. Vedi /developers/monitoring per limiti e configurazione.', 'tags' => ['Monitoraggio'], 'parameters' => $params, 'responses' => ['200' => ['description' => 'Dati autorizzati', 'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/'.$schemaName]]]], '410' => ['description' => 'Cursore non valido'], '503' => ['description' => 'Fonte non inizializzata']] + $responses];
+        }
+        return response()->json(['openapi' => '3.0.3', 'info' => ['title' => 'Centro Monitoring', 'version' => '1.0'], 'servers' => [['url' => 'https://centro.lu3g.com/api/v1']], 'security' => [['bearerAuth' => []]], 'paths' => $paths, 'components' => ['securitySchemes' => ['bearerAuth' => ['type' => 'http', 'scheme' => 'bearer']], 'schemas' => $schemas]]);
+    }
+
+    private function envelope(array $data, ?string $cursor = null): array
+    {
+        return ['schema_version' => '1.0', 'generated_at' => now()->utc()->toIso8601String(), 'timezone' => 'Europe/Rome', 'next_cursor' => $cursor, 'has_more' => $cursor !== null, 'data' => $data];
+    }
+
+    public function snapshot(Request $r)
+    {
+        [$c, $user] = $this->access->context($r);
+        $filters = $r->validate(['modules' => 'sometimes|string|max:1000', 'from' => 'sometimes|date_format:Y-m-d', 'to' => 'sometimes|date_format:Y-m-d|after_or_equal:from', 'limit' => 'sometimes|integer|min:1|max:100', 'cursor' => 'sometimes|string|max:4096', 'status' => 'sometimes|string|max:40', 'priority' => 'sometimes|string|max:40', 'client_id' => 'sometimes|uuid', 'project_id' => 'sometimes|uuid', 'updated_since' => 'sometimes|date', 'assigned_to_me' => 'sometimes|boolean', 'followed_by_me' => 'sometimes|boolean']);
+        $modules = $this->access->modules($r, $c);
+        $limit = (int) ($filters['limit'] ?? 100);
+        $fingerprint = hash('sha256', json_encode([MonitoringCapture::fingerprint($c, $user), array_diff_key($filters, ['cursor' => true])]));
+        $state = DB::table('monitoring_capture_states')->where('connection_id', $c->id)->where('fingerprint', MonitoringCapture::fingerprint($c, $user))->first();
+        $watermark = $state ? Crypt::encryptString(json_encode(['binding' => hash('sha256', json_encode([MonitoringCapture::fingerprint($c, $user), $modules, $state->generation])), 'after' => (int) DB::table('monitoring_events')->where('connection_id', $c->id)->max('id')])) : null;
+        $position = [0, ''];
+        if ($r->filled('cursor')) {
+            try { $decoded = Crypt::decryptString($r->query('cursor')); $payload = json_decode($decoded, true); } catch (\Throwable) { abort(410); }
+            abort_unless(($payload['fingerprint'] ?? null) === $fingerprint, 410);
+            $position = $payload['position'];
+            $watermark = $payload['watermark'] ?? null;
+        }
+        $data = [];
+        $next = null;
+        foreach ($modules as $i => $module) {
+            if ($i < $position[0]) continue;
+            $q = $this->records->query($c, $module);
+            $task = in_array($module, ['tasks', 'calendar']);
+            foreach (['status', 'priority', 'client_id', 'project_id'] as $field) {
+                if (!isset($filters[$field])) continue;
+                if ($task || ($module === 'projects' && in_array($field, ['status', 'client_id'])) || (in_array($module, ['airmail', 'video', 'smtp', 'smtp_tests', 'testing_sites', 'report_sync', 'backups', 'ai_agency', 'wordpress', 'figma', 'requests', 'availability'], true) && $field === 'status') || (in_array($module, ['wordpress', 'editorial'], true) && $field === 'client_id') || (in_array($module, ['wordpress', 'ai_agency', 'figma'], true) && $field === 'project_id')) $q->where($field, $filters[$field]);
+                else if ($module === 'requests' && in_array($field, ['client_id', 'project_id'])) $q->where('suggested_'.$field, $filters[$field]);
+                else if ($field === 'client_id' && $module === 'clients') $q->where('id', $filters[$field]);
+                else $q->whereRaw('1 = 0');
+            }
+            if (isset($filters['updated_since'])) $q->where($module === 'backups' ? DB::raw('COALESCE(finished_at, started_at)') : 'updated_at', '>=', \Carbon\Carbon::parse($filters['updated_since'])->setTimezone('Europe/Rome')->toDateTimeString());
+            if ($module === 'availability' || $module === 'holidays') {
+                $start = $module === 'availability' ? 'start_date' : 'day';
+                $end = $module === 'availability' ? 'end_date' : 'end_day';
+                if (isset($filters['to'])) $q->where($start, '<=', $filters['to']);
+                if (isset($filters['from'])) $q->whereRaw("COALESCE($end, $start) >= ?", [$filters['from']]);
+            }
+            if ($task) {
+                if (isset($filters['to'])) $q->where(fn ($x) => $x->whereNull('due_date')->orWhere('due_date', '<=', $filters['to']));
+                if (isset($filters['from'])) $q->where(fn ($x) => $x->whereNull('due_date')->orWhere('due_date', '>=', $filters['from'])->orWhereNotIn('status', ['done', 'completed', 'cancelled']));
+                foreach (['assigned_to_me' => 'task_assignees', 'followed_by_me' => 'task_followers'] as $filter => $table) {
+                    if (!isset($filters[$filter])) continue;
+                    $ids = DB::table($table)->where('user_id', $user)->select('task_id');
+                    if (!app(\App\Services\CommonApiAccess::class)->allows($c, 'users', $user)) $ids->whereRaw('1 = 0');
+                    $q->{(bool)$filters[$filter] ? 'whereIn' : 'whereNotIn'}('id', $ids);
+                }
+            }
+            if (!$task && (isset($filters['assigned_to_me']) || isset($filters['followed_by_me']))) $q->whereRaw('1 = 0');
+            if ($i === $position[0]) $q->where('id', '>', $position[1]);
+            foreach ($q->orderBy('id')->limit($limit + 1)->get() as $row) {
+                if (count($data) === $limit) return response()->json($this->envelope($data, Crypt::encryptString(json_encode(['fingerprint' => $fingerprint, 'position' => $next, 'watermark' => $watermark]))) + ['events_cursor' => $watermark]);
+                $data[] = $this->records->serialize($c, $module, $row, $user);
+                $next = [$i, $row->id];
+            }
+        }
+        return response()->json($this->envelope($data) + ['events_cursor' => $watermark]);
+    }
+
+    public function item(Request $r, string $type, string $id)
+    {
+        [$c, $user] = $this->access->context($r);
+        abort_unless(in_array($type, $this->access->modules($r, $c), true), 404);
+        $row = $this->records->query($c, $type)->where('id', $id)->first();
+        abort_unless($row, 404);
+        return response()->json($this->envelope([$this->records->serialize($c, $type, $row, $user)]));
+    }
+
+    public function health(Request $r)
+    {
+        [$c, $user] = $this->access->context($r);
+        $state = DB::table('monitoring_capture_states')->where('connection_id', $c->id)->where('fingerprint', MonitoringCapture::fingerprint($c, $user))->first();
+        $attempt = DB::table('monitoring_capture_attempts')->where('connection_id', $c->id)->first();
+        return response()->json($this->envelope([['last_capture_attempt_at' => $attempt?->last_attempt_at, 'capture_error_code' => $attempt?->error_code, 'connection_expires_at' => $c->expires_at->toIso8601String(), 'sources' => app(\App\Services\MonitoringHealth::class)->sources($this->access->modules($r, $c), $user), 'event_feed' => $state ? 'initialized' : 'not_configured', 'last_capture_at' => $state?->last_success_at, 'capture_status' => $attempt?->error_code ? 'error' : (!$state ? 'not_configured' : (\Carbon\Carbon::parse($state->last_success_at)->lt(now()->subMinutes(max(5, 2 * config('monitoring.capture.interval_minutes', 5)))) ? 'stale' : 'ok')), 'unavailable_sources' => ['accounting' => 'not_configured', 'hosting_domain_ssl' => 'unknown', 'repository_jobs' => 'unknown'], 'email_feed' => config('monitoring.email.enabled') && DB::table('monitoring_email_settings')->where('connection_id', $c->id)->where('enabled', true)->exists() ? 'enabled' : 'not_configured']]));
+    }
+
+    public function events(Request $r)
+    {
+        [$c, $user] = $this->access->context($r);
+        $r->validate(['cursor' => 'sometimes|string|max:4096', 'limit' => 'sometimes|integer|min:1|max:100']);
+        $modules = $this->access->modules($r, $c);
+        $fingerprint = MonitoringCapture::fingerprint($c, $user);
+        $state = DB::table('monitoring_capture_states')->where('connection_id', $c->id)->first();
+        abort_unless($state && $state->fingerprint === $fingerprint, $r->filled('cursor') ? 410 : 503, 'Registro eventi non inizializzato.');
+        $binding = hash('sha256', json_encode([$fingerprint, $modules, $state->generation]));
+        $after = 0;
+        if ($r->filled('cursor')) {
+            try { $payload = json_decode(Crypt::decryptString($r->query('cursor')), true); } catch (\Throwable) { abort(410); }
+            abort_unless(($payload['binding'] ?? null) === $binding, 410);
+            $after = (int) $payload['after'];
+        }
+        $limit = (int) $r->input('limit', 100);
+        $rows = DB::table('monitoring_events')->where('connection_id', $c->id)->whereIn('module', $modules)->where('id', '>', $after)->orderBy('id')->limit($limit + 1)->get();
+        $data = [];
+        foreach ($rows->take($limit) as $event) {
+            $after = $event->id;
+            $record = $this->records->query($c, $event->module)->where('id', $event->entity_id)->first();
+            if (!$record && $event->event_type !== 'removed_from_view') continue;
+            $item = $record ? $this->records->serialize($c, $event->module, $record, $user) : ['entity_id' => $event->entity_id, 'entity_type' => $event->module];
+            $data[] = [...$item, 'event_id' => (string) $event->id, 'event_type' => $event->module.'.'.$event->event_type, 'changed_at' => \Carbon\Carbon::parse($event->changed_at, 'Europe/Rome')->toIso8601String(), 'changed_fields' => $record ? json_decode($event->changed_fields, true) : []];
+        }
+        $response = $this->envelope($data, Crypt::encryptString(json_encode(['binding' => $binding, 'after' => $after])));
+        $response['has_more'] = $rows->count() > $limit;
+        return response()->json($response);
+    }
+}

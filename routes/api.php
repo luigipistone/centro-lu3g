@@ -8,6 +8,12 @@ use Illuminate\Support\Facades\Route;
 Route::post('/google-calendar/watch', [\App\Http\Controllers\GoogleCalendarController::class, 'watch'])->middleware('throttle:120,1');
 
 Route::prefix('v1')->middleware(['throttle:120,1', AuthenticateIntegration::class])->group(function () {
+    Route::prefix('monitoring')->group(function () {
+        Route::get('/snapshot', [\App\Http\Controllers\MonitoringController::class, 'snapshot']);
+        Route::get('/events', [\App\Http\Controllers\MonitoringController::class, 'events']);
+        Route::get('/health', [\App\Http\Controllers\MonitoringController::class, 'health']);
+        Route::get('/items/{type}/{id}', [\App\Http\Controllers\MonitoringController::class, 'item']);
+    });
     Route::get('/me', [IntegrationApiController::class, 'me']);
     Route::get('/availability', [CommonApiController::class, 'availability']);
     Route::get('/users/{id}/avatar', [CommonApiController::class, 'avatar']);

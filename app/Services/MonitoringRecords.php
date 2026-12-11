@@ -1,0 +1,164 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\ApiConnection;
+use Illuminate\Support\Facades\DB;
+use Carbon\Carbon;
+
+class MonitoringRecords
+{
+    public function __construct(private CommonApiAccess $access) {}
+
+    public function query(ApiConnection $connection, string $module)
+    {
+        abort_unless(in_array($module, MonitoringAccess::MODULES, true), 404);
+        $user = DB::table('users')->where('email', MonitoringAccess::EMAIL)->value('id');
+        $role = $user ? MonitoringAccess::role($user) : null;
+        abort_unless($role && app(RolePermissionService::class)->allows($role, MonitoringAccess::PERMISSIONS[$module]), 403);
+        $memberProjects = $this->access->constrain(DB::table('project_followers')->where('user_id', $user), $connection, 'projects', 'project_id')->select('project_id');
+        $visibleClients = $this->access->constrain(DB::table('clients'), $connection, 'clients', 'id');
+        if ($role !== 'superadmin') {
+            $visibleClients->whereIn('id', DB::table('projects')->whereIn('id', $memberProjects)->select('client_id'));
+        }
+        if (in_array($module, ['documents', 'airmail', 'video', 'smtp', 'smtp_tests', 'testing_sites', 'requests', 'notifications'], true) && !$this->access->allows($connection, 'users', $user)) {
+            return DB::table('users')->whereRaw('1 = 0')->select('id', 'updated_at');
+        }
+        if ($module === 'documents') return DB::table('company_documents')->whereIn('category', ['corsi_attestati', 'documenti_vari'])->where(fn ($q) => $q->where('audience', 'all')->orWhereIn('id', DB::table('company_document_user')->where('user_id', $user)->select('company_document_id'))->orWhereIn('id', DB::table('company_document_group')->whereIn('document_group_id', DB::table('document_group_user')->where('user_id', $user)->select('document_group_id'))->select('company_document_id')))->select('id', 'category', 'created_at', 'updated_at')->selectSub(DB::table('company_document_reads')->whereColumn('company_document_id', 'company_documents.id')->where('user_id', $user)->select('read_at')->limit(1), 'read_at');
+        if ($module === 'airmail') return DB::table('airmail_transfers')->where('user_id', $user)->select('id', 'status', 'expires_at', 'email_sent_at', 'created_at', 'updated_at');
+        if ($module === 'video') return DB::table('video_conversions')->where('user_id', $user)->select('id', 'status', 'expires_at', 'created_at', 'updated_at');
+        if ($module === 'smtp') return DB::table('smtp_provision_operations')->where('user_id', $user)->select('id', 'status', 'created_at', 'updated_at');
+        if ($module === 'smtp_tests') return DB::table('smtp_test_attempts')->where('user_id', $user)->select('id', 'status', 'created_at', 'updated_at');
+        if ($module === 'testing_sites') return DB::table('testing_site_deletions')->where('requested_by', $user)->select('id', 'status', 'finished_at', 'created_at', 'updated_at');
+        if ($module === 'backups') return DB::table('backup_runs')->select('id', 'status', 'frequency', 'started_at', 'finished_at')->selectRaw('COALESCE(finished_at, started_at) as updated_at');
+        if ($module === 'report_sync') return DB::table('report_sync_runs')->select('id', 'status', 'dry_run', 'started_at', 'finished_at', 'error_count', 'updated_at');
+        if ($module === 'password_summary') {
+            $items = DB::table('password_items')->where('created_by', $user)
+                ->whereIn('password_vault_id', DB::table('password_vaults')->where('created_by', $user)->whereRaw('LOWER(name) != ?', ['amministrazione'])->select('id'))
+                ->where(fn ($q) => $q->whereNull('client_id')->orWhereIn('client_id', (clone $visibleClients)->select('id')))
+                ->where(fn ($q) => $q->whereNull('project_id')->orWhereIn('project_id', $this->access->constrain(DB::table('projects'), $connection, 'projects', 'id')->whereIn('client_id', (clone $visibleClients)->select('id'))->select('id')));
+            if (!$this->access->allows($connection, 'users', $user)) $items->whereRaw('1 = 0');
+            // Aggregate declared rotation status only; no credential values, hashes, IDs or URLs.
+            return DB::query()->fromSub($items->selectRaw('? as id, COUNT(*) as total, COALESCE(SUM(CASE WHEN credential_status = ? THEN 1 ELSE 0 END), 0) as rotation_due, MAX(updated_at) as updated_at', [$user, 'rotation_due']), 'summary');
+        }
+        if ($module === 'licenses') return DB::table('inventory_items')->where('type', 'digital')->when($role !== 'superadmin', fn ($q) => $q->where('created_by', $user))->select('id', 'name', 'category', 'renewal_date', 'updated_at');
+        if ($module === 'editorial') return DB::table('client_service_updates')->whereIn('client_id', (clone $visibleClients)->select('id'))->whereIn('service_id', DB::table('services')->whereIn(DB::raw('UPPER(name)'), ['SOCIAL', 'NEWSLETTER', 'SEO'])->select('id'))->when($role !== 'superadmin', fn ($q) => $q->where('responsible_user_id', $user))->select('id', 'client_id', 'service_id', 'cadence', 'updated_at');
+        if ($module === 'holidays') return DB::table('attendance_holidays')->select('id', 'name', 'day', 'end_day', 'recurs_annually', 'updated_at');
+        if ($module === 'clients') return $visibleClients->select('id', 'name', 'active', 'website', 'updated_at');
+        if ($module === 'availability') return $this->access->constrain(DB::table('absence_requests')->when($role !== 'superadmin', fn ($q) => $q->where('user_id', $user))->where('status', 'approved')->whereNotIn('type', ['smart_working', 'travel'])->where(fn ($q) => $q->where('type', '!=', 'other')->orWhereNull('cause_code')->orWhereNotIn('cause_code', DB::table('attendance_causes')->where('reduces_presence', false)->select('code'))), $connection, 'users', 'user_id')->select('id', 'user_id', 'start_date', 'end_date', 'start_time', 'end_time', 'status', 'updated_at');
+        if ($module === 'inventory') return $this->access->constrain(DB::table('inventory_units')->when($role !== 'superadmin', fn ($q) => $q->where('assigned_user_id', $user))->whereNotNull('assigned_user_id'), $connection, 'users', 'assigned_user_id')->select('id', 'item_id', 'assigned_user_id', 'condition', 'purchased_at', 'warranty_until', 'updated_at');
+        $clients = $visibleClients->select('id');
+        $advertising = DB::table('services')->whereIn(DB::raw('UPPER(name)'), ['ADV', 'ADS', 'ADVERTISING', 'GOOGLE ADS', 'META ADS'])->select('id');
+        $projects = $this->access->constrain(DB::table('projects'), $connection, 'projects', 'id')->whereIn('client_id', $clients)->where(fn ($q) => $q->whereNull('service_id')->orWhereNotIn('service_id', $advertising))->when($role !== 'superadmin', fn ($q) => $q->whereIn('id', $memberProjects));
+        if ($module === 'wordpress') return DB::table('wordpress_provisionings')->whereIn('project_id', (clone $projects)->select('id'))->whereIn('client_id', $clients)->select('id', 'client_id', 'project_id', 'status', 'progress', 'started_at', 'completed_at', 'updated_at');
+        if ($module === 'figma') return DB::table('figma_design_systems')->whereIn('project_id', (clone $projects)->select('id'))->select('id', 'project_id', 'status', 'analyzed_at', 'applied_at', 'updated_at');
+        if ($module === 'ai_agency') return DB::table('ai_agency_runs')->whereIn('project_id', $projects->select('id'))->select('id', 'project_id', 'status', 'approved_at', 'created_at', 'updated_at');
+        if ($module === 'projects') return $projects->select('id', 'name', 'client_id', 'status', 'updated_at');
+        $tasks = DB::table('tasks')->whereIn('project_id', $projects->select('id'))->where(fn ($q) => $q->whereNull('service_id')->orWhereNotIn('service_id', $advertising))->where(fn ($q) => $q->whereNull('client_id')->orWhereIn('client_id', $clients));
+        if ($role !== 'superadmin') $tasks->where(fn ($q) => $q->whereIn('id', DB::table('task_assignees')->where('user_id', $user)->select('task_id'))->orWhereIn('id', DB::table('task_followers')->where('user_id', $user)->select('task_id')))->whereNull('parent_task_id');
+        // Do not expose children whose parent is outside the same authorized project.
+        $tasks->where(fn ($q) => $q->whereNull('parent_task_id')->orWhereExists(fn ($p) => $p->selectRaw('1')->from('tasks as parent')->whereColumn('parent.id', 'tasks.parent_task_id')->whereColumn('parent.project_id', 'tasks.project_id')->whereNull('parent.parent_task_id')->where(fn ($a) => $a->whereNull('parent.service_id')->orWhereNotIn('parent.service_id', $advertising))->where(fn ($c) => $c->whereNull('parent.client_id')->orWhereIn('parent.client_id', $clients))));
+        if ($module === 'services') return DB::table('services')->whereNotIn(DB::raw('UPPER(name)'), ['ADV', 'ADS', 'ADVERTISING', 'GOOGLE ADS', 'META ADS'])->whereIn('id', DB::table('client_services')->whereIn('client_id', $clients)->select('service_id'))->select('id', 'name', 'active', 'updated_at');
+        if ($module === 'comments') return $this->access->constrain(DB::table('task_comments')->when($role !== 'superadmin', fn ($q) => $q->where('user_id', $user))->whereIn('task_id', $tasks->select('id')), $connection, 'users', 'user_id')->select('id', 'task_id', 'user_id', 'created_at', 'updated_at');
+        if ($module === 'notifications') {
+            $userId = DB::table('users')->where('email', MonitoringAccess::EMAIL)->value('id');
+            return $this->access->constrain(DB::table('notifications')->where('user_id', $userId)->whereIn('task_id', $tasks->select('id')), $connection, 'users', 'user_id')->select('id', 'task_id', 'user_id', 'type', 'read', 'created_at', 'updated_at');
+        }
+        if ($module === 'requests') {
+            $userId = DB::table('users')->where('email', MonitoringAccess::EMAIL)->value('id');
+            $q = DB::table('mail_requests')->whereIn('connection_id', DB::table('gmail_connections')->where('user_id', $userId)->select('id'))->whereIn('suggested_client_id', $clients)->whereIn('suggested_project_id', $projects->select('id'))->where(fn ($q) => $q->whereNull('task_id')->orWhereIn('task_id', $tasks->select('id')));
+            if (!app(RolePermissionService::class)->allows($role, 'tasks.view')) $q->whereNull('task_id');
+            return $q->select('id', 'subject', 'status', 'suggested_client_id as client_id', 'suggested_project_id as project_id', 'task_id', 'thread_id', 'has_updates', 'created_at', 'updated_at');
+        }
+        $tasks->where('task_type', $module === 'calendar' ? '=' : '!=', 'meeting');
+        $query = $tasks->select('id', 'title', 'client_id', 'project_id', 'parent_task_id', 'task_type', 'status', 'priority', 'start_date', 'due_date', 'due_time', 'recurring_enabled', 'recurring_interval_value', 'recurring_interval_unit', 'updated_at', 'google_cancelled_at', 'teamleader_cancelled_at', 'google_starts_at', 'google_ends_at', 'teamleader_starts_at', 'teamleader_ends_at');
+        if ($module === 'calendar') $query->addSelect('google_event_id', 'teamleader_meeting_id');
+        return $query;
+    }
+
+    public function serialize(ApiConnection $connection, string $module, object $row, string $userId, ?array $loaded = null): array
+    {
+        $details = (array) $row;
+        if ($module === 'clients') {
+            $parts = parse_url((string) $row->website);
+            $details['website'] = is_array($parts) && in_array($parts['scheme'] ?? '', ['http', 'https'], true) && isset($parts['host']) && !isset($parts['user']) && !isset($parts['pass']) ? $parts['scheme'].'://'.$parts['host'] : null;
+        }
+        $result = ['entity_type' => $module, 'entity_id' => $row->id, 'title' => $row->title ?? $row->name ?? $row->subject ?? null, 'client_id' => $row->client_id ?? null, 'project_id' => $row->project_id ?? null, 'status' => $row->status ?? (isset($row->active) ? ($row->active ? 'active' : 'archived') : null), 'priority' => $row->priority ?? null, 'due_at' => null, 'assigned_to_me' => null, 'followed_by_me' => null, 'blocked' => null, 'blocker_reason' => null, 'last_activity_at' => isset($row->updated_at) ? Carbon::parse($row->updated_at, 'Europe/Rome')->toIso8601String() : null];
+        if (in_array($module, ['tasks', 'calendar'])) {
+            foreach (['assignees', 'followers'] as $relation) {
+                $ids = $loaded !== null ? ($loaded[$relation] ?? []) : $this->access->constrain(DB::table('task_'.$relation)->where('task_id', $row->id)->when(MonitoringAccess::role($userId) !== 'superadmin', fn ($q) => $q->where('user_id', $userId)), $connection, 'users', 'user_id')->orderBy('user_id')->pluck('user_id')->all();
+                $details[$relation] = $ids;
+                $result[$relation === 'assignees' ? 'assigned_to_me' : 'followed_by_me'] = in_array($userId, $ids, true);
+            }
+            $result['due_at'] = $row->due_date && $row->due_time ? Carbon::parse($row->due_date.' '.$row->due_time, 'Europe/Rome')->toIso8601String() : $row->due_date;
+            if ($row->google_cancelled_at || $row->teamleader_cancelled_at) $result['status'] = 'cancelled';
+            if ($module === 'tasks') {
+                if ($loaded === null) {
+                    $authorized = $this->query($connection, 'tasks')->select('id');
+                    $deps = DB::table('task_dependencies')->where('task_id', $row->id);
+                    $visibleIds = (clone $deps)->whereIn('depends_on_task_id', $authorized)->orderBy('depends_on_task_id')->pluck('depends_on_task_id')->all();
+                    $blocked = DB::table('tasks')->whereIn('id', $visibleIds)->where('status', '!=', 'done')->exists();
+                    $total = $blocked ? null : $deps->count();
+                } else {
+                    $visibleIds = $loaded['dependency_ids'];
+                    $blocked = $loaded['blocked_dependency'];
+                    $total = $loaded['dependency_total'];
+                }
+                $details['dependency_ids'] = $visibleIds;
+                if ($blocked) {
+                    $result['blocked'] = true;
+                    $result['blocker_reason'] = 'Dipendenza autorizzata non conclusa';
+                    $details['blocker_source'] = 'derived_from_dependencies';
+                } elseif ($total === count($visibleIds)) {
+                    $result['blocked'] = false;
+                }
+            }
+        }
+        if ($module === 'projects' && ($loaded !== null ? isset($loaded['task_counts']) : in_array('tasks', MonitoringAccess::allowedModules($connection, $userId), true))) {
+            $taskQuery = $loaded === null ? $this->query($connection, 'tasks')->where('project_id', $row->id) : null;
+            $details['task_counts'] = $loaded !== null ? $loaded['task_counts'] : [
+                'open' => (clone $taskQuery)->where('status', '!=', 'done')->count(),
+                'completed' => (clone $taskQuery)->where('status', 'done')->count(),
+                'overdue' => (clone $taskQuery)->where('status', '!=', 'done')->where('due_date', '<', now('Europe/Rome')->toDateString())->count(),
+            ];
+        }
+        if ($module === 'password_summary') $result['title'] = 'Riepilogo rotazioni dichiarate';
+        if ($module === 'documents') {
+            $result['title'] = 'Documento aziendale';
+            $result['status'] = $row->read_at ? 'read' : 'unread';
+        }
+        if ($module === 'password_summary') {
+            $items = DB::table('password_items')->where('created_by', $user)
+                ->whereIn('password_vault_id', DB::table('password_vaults')->where('created_by', $user)->whereRaw('LOWER(name) != ?', ['amministrazione'])->select('id'))
+                ->where(fn ($q) => $q->whereNull('client_id')->orWhereIn('client_id', (clone $visibleClients)->select('id')))
+                ->where(fn ($q) => $q->whereNull('project_id')->orWhereIn('project_id', $this->access->constrain(DB::table('projects'), $connection, 'projects', 'id')->whereIn('client_id', (clone $visibleClients)->select('id'))->select('id')));
+            if (!$this->access->allows($connection, 'users', $user)) $items->whereRaw('1 = 0');
+            // Aggregate declared rotation status only; no credential values, hashes, IDs or URLs.
+            return DB::query()->fromSub($items->selectRaw('? as id, COUNT(*) as total, COALESCE(SUM(CASE WHEN credential_status = ? THEN 1 ELSE 0 END), 0) as rotation_due, MAX(updated_at) as updated_at', [$user, 'rotation_due']), 'summary');
+        }
+        if ($module === 'calendar') {
+            $details['source'] = $row->google_event_id ? 'google_calendar' : ($row->teamleader_meeting_id ? 'teamleader' : 'centro');
+            $details['starts_at'] = $row->google_starts_at ?? $row->teamleader_starts_at;
+            $details['ends_at'] = $row->google_ends_at ?? $row->teamleader_ends_at;
+        }
+        if ($module === 'licenses') $result['due_at'] = $row->renewal_date;
+        if (in_array($module, ['airmail', 'video'])) $result['due_at'] = $row->expires_at;
+        if ($module === 'availability') $result['title'] = 'Indisponibilità programmata';
+        if ($module === 'inventory') {
+            $item = $loaded !== null ? ($loaded['inventory_item'] ?? null) : DB::table('inventory_items')->where('id', $row->item_id)->first(['name', 'category']);
+            $result['title'] = $item?->name;
+            $result['status'] = $row->condition;
+            $result['due_at'] = $row->warranty_until;
+            $details['category'] = $item?->category;
+        }
+        if ($module === 'notifications') $result['status'] = $row->read ? 'read' : 'unread';
+        $result['url'] = match ($module) {
+            'tasks', 'clients', 'projects' => route($module.'.show', $row->id),
+            'calendar' => route('calendar.index'),
+            'inventory' => route('inventory.index'),
+            default => null,
+        };
+        $result['details'] = $details;
+        return $result;
+    }
+}
