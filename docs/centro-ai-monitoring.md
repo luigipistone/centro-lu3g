@@ -188,3 +188,13 @@ nuovi log/grant; nessuna cancellazione automatica di storico implementata.
   revocata. Il termine di 30 giorni è fissato al consenso originario;
   accessi e refresh non oltrepassano il termine (o la scadenza connessione).
   Nuovo consenso manuale necessario, senza ricreare la connessione.
+
+### Esito del preflight di produzione (sola lettura)
+
+Il workflow di verifica ha raggiunto il controllo dell'indice composito
+`company_document_group(company_document_id, document_group_id)`: le migrazioni
+storiche risultavano registrate e l'unica nuova migrazione candidata era quella
+AI; le colonne richieste erano presenti, ma non risulta l'indice univoco
+composito equivalente atteso. Esito **bloccante** (uscita 7).
+Nessun backup, migrazione, deploy o modifica di dati/indici in produzione
+eseguiti in questa fase; non si è corretta la migrazione storica.
