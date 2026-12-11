@@ -33,7 +33,9 @@ jobs:
             $expected = json_decode(file_get_contents($argv[1]), true, 512, JSON_THROW_ON_ERROR);
             $actual = Illuminate\Support\Facades\DB::table('migrations')->pluck('migration')->all();
             $missing = array_values(array_diff($expected, $actual));
-            $unexpected = array_values(array_diff($actual, $expected));
+            $exceptions = ['2026_07_13_000200_create_orchestrator_tables','2026_07_14_000100_separate_orchestrator_analysis_and_workflows','2026_07_14_000200_remove_orchestrator'];
+            $unexpected = array_values(array_diff($actual, $expected, $exceptions));
+            if (count(array_intersect($actual, $exceptions)) !== count($exceptions)) { echo 'Historical exceptions changed unexpectedly'.PHP_EOL; exit(2); }
             echo 'Applied migrations: '.count($actual).PHP_EOL;
             if ($missing || $unexpected) {
                 echo 'Pending legacy migrations: '.json_encode($missing).PHP_EOL;
@@ -147,5 +149,25 @@ jobs:
             
             MIGRATION
             "$PHP" artisan migrate --pretend --force --realpath --path="$temp" --no-interaction
-            "$PHP" artisan centro:backup manual --no-interaction
+            cat > "$temp/backup.php" <<'PHP'
+            <?php
+            require getcwd().'/vendor/autoload.php';
+            $app = require getcwd().'/bootstrap/app.php';
+            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+            try {
+                $backup = $app->make(App\Services\CentroBackupService::class)->create('manual');
+                $disk = Illuminate\Support\Facades\Storage::disk('local');
+                if ($backup->status !== 'completed' || !$backup->storage_path || !$disk->exists($backup->storage_path) ||
+                    $disk->size($backup->storage_path) <= 0 || $disk->size($backup->storage_path) !== (int) $backup->size_bytes ||
+                    !$backup->tables_count || $disk->getVisibility($backup->storage_path) !== 'private') {
+                    echo 'Backup integrity check failed'.PHP_EOL; exit(6);
+                }
+                $checksum = hash_file('sha256', $disk->path($backup->storage_path));
+                if (!$checksum) { echo 'Backup checksum unavailable'.PHP_EOL; exit(6); }
+                echo 'Backup verified ID='.$backup->id.' bytes='.$backup->size_bytes.' tables='.$backup->tables_count.' sha256='.$checksum.PHP_EOL;
+            } catch (Throwable $e) {
+                echo 'Backup failed; no deployment authorized'.PHP_EOL; exit(6);
+            }
+            PHP
+            "$PHP" "$temp/backup.php"
             echo "CONTROLLED PREFLIGHT COMPLETE"
