@@ -146,9 +146,9 @@ class MonitoringTest extends TestCase
         $message->shouldReceive('from')->once()->with('monitoring@lu3g.it')->andReturnSelf();
         $message->shouldReceive('to')->once()->with(MonitoringAccess::EMAIL)->andReturnSelf();
         $message->shouldReceive('subject')->once()->andReturnSelf();
-        $message->shouldReceive('attachData')->once()->withArgs(fn ($data, $name, $options) => $name === 'centro-monitoring.json' && !str_contains($data, 'SECRET_TEST_VALUE'))->andReturnSelf();
+        $message->shouldReceive('attachData')->twice()->withArgs(fn ($data, $name, $options) => str_starts_with($name, 'centro-monitoring') && !str_contains($data, 'SECRET_TEST_VALUE'))->andReturnSelf();
         $mailer = \Mockery::mock();
-        $mailer->shouldReceive('raw')->once()->andReturnUsing(fn ($body, $callback) => $callback($message));
+        $mailer->shouldReceive('raw')->once()->andReturnUsing(function ($body, $callback) use ($message) { $callback($message); return new \stdClass(); });
         \Illuminate\Support\Facades\Mail::shouldReceive('build')->once()->andReturn($mailer);
         $this->artisan('monitoring:email events')->assertSuccessful();
         $this->artisan('monitoring:email events')->assertSuccessful();
@@ -246,7 +246,7 @@ class MonitoringTest extends TestCase
         $message->shouldReceive('from')->once()->with('centro@lu3g.com')->andReturnSelf();
         $message->shouldReceive('to')->once()->with(MonitoringAccess::EMAIL)->andReturnSelf();
         $message->shouldReceive('subject')->once()->with('[CENTRO MONITORING] TEST')->andReturnSelf();
-        $message->shouldReceive('attachData')->once()->withArgs(fn ($data, $name, $options) => $name === 'centro-monitoring.json' && !str_contains($data,'SYNTHETIC_SECRET') && json_decode($data,true)['data'] === $preview['data'])->andReturnSelf();
+        $message->shouldReceive('attachData')->twice()->withArgs(fn ($data, $name, $options) => !str_contains($data,'SYNTHETIC_SECRET') && ($name === 'centro-monitoring.json' ? json_decode($data,true)['total_records'] === 1 : json_decode($data,true)['data'] === $preview['data']))->andReturnSelf();
         $mailer = \Mockery::mock();
         $mailer->shouldReceive('raw')->once()->andReturnUsing(function ($body,$callback) use ($message) { $callback($message); return new \stdClass(); });
         \Illuminate\Support\Facades\Mail::shouldReceive('build')->once()->withArgs(fn ($smtp) => $smtp['require_tls'] === true && $smtp['port'] === 587)->andReturn($mailer);

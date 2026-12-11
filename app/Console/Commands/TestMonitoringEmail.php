@@ -50,9 +50,9 @@ class TestMonitoringEmail extends Command
             // result must not trigger an automatic or manual duplicate via this command.
             DB::table('monitoring_email_deliveries')->insert([...$attempt, 'fingerprint' => $report['fingerprint'], 'dedupe_key' => 'single_test', 'last_attempt_at' => now(), 'error_code' => 'unconfirmed']);
             try {
-                $sent = Mail::build($mail['smtp'])->raw('Report di prova autorizzato Centro Monitoring.', function ($message) use ($mail, $report) {
-                    $message->from($mail['from'])->to(MonitoringAccess::EMAIL)->subject('[CENTRO MONITORING] TEST')
-                        ->attachData(json_encode($report['data'], JSON_THROW_ON_ERROR), 'centro-monitoring.json', ['mime' => 'application/json']);
+                $sent = Mail::build($mail['smtp'])->raw('Report di prova autorizzato Centro Monitoring.', function ($message) use ($mail, $report, $reports) {
+                    $message->from($mail['from'])->to(MonitoringAccess::EMAIL)->subject('[CENTRO MONITORING] TEST');
+                    $reports->attachReport($message, $report);
                 });
                 if (!$sent) throw new \RuntimeException('Message not accepted.');
             } catch (\Throwable) {

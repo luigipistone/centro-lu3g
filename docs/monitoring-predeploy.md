@@ -275,3 +275,27 @@ Resta da valutare carico concorrente, volumi/moduli effettivi e p95
 sull'hosting reale prima di attivare: la prova locale non certifica
 Plesk. I limiti del polling e del registro non cambiano. Nessun push,
 deploy o invio effettuato; nessuna migrazione in produzione.
+
+### Feed email paginato (formato 1.1)
+
+Un solo messaggio per report: `centro-monitoring.json` è il manifest, non una
+pagina dati. Contiene l'ID comune, data UTC, conteggi di tutti i moduli autorizzati
+(inclusi quelli vuoti), elenco ordinato dei file, completezza, troncamento e
+stato delle fonti. Ogni allegato elencato contiene lo stesso `report_id` e al
+massimo 100 record. Consumare tutte le parti: il limite non è globale.
+Le attività aperte in scadenza entro sette giorni (incluse quelle scadute)
+precedono le altre aperte e quelle concluse; seguono i progetti e gli altri
+moduli. Le proiezioni e gli ambiti delle API non cambiano. Il feed maschera
+etichette con assegnazioni di credenziali riconoscibili; ciò non equivale a
+una classificazione completa di qualunque testo libero. Le fonti esterne
+non disponibili o non aggiornate sono separate dalla completezza delle
+pagine del database Centro; nessun dato mancante viene ricostruito.
+
+Gli eventi sono letti fino a un watermark fisso, in batch da 100, anche
+quando un batch non ha record visibili. Il cursore persistente avanza
+dopo accettazione SMTP di tutti gli allegati; i soli eventi non più
+autorizzati possono essere scartati senza invio. Una mancata accettazione
+mantiene il cursore precedente. Un'interruzione dopo accettazione SMTP
+ma prima del salvataggio del cursore può produrre una ripetizione:
+deduplicare per `event_id`. In caso di rifiuto per dimensione del messaggio,
+non troncare il report: il tentativo fallisce e viene conservato il cursore.
