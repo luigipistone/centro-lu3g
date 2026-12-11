@@ -1,0 +1,151 @@
+name: Monitoring production preflight (no deploy)
+on:
+  push:
+    branches: [monitoring-controlled-preflight-20261211]
+permissions:
+  contents: read
+concurrency:
+  group: centro-monitoring-preflight
+  cancel-in-progress: false
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check production database and make backup
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ secrets.PLESK_HOST }}
+          username: ${{ secrets.PLESK_USER }}
+          key: ${{ secrets.PLESK_SSH_KEY }}
+          port: 22
+          command_timeout: 15m
+          script: |
+            set -euo pipefail
+            cd /var/www/vhosts/lu3g.com/centro.lu3g.com
+            PHP=/opt/plesk/php/8.3/bin/php
+            temp=$(mktemp -d)
+            trap 'rm -rf -- "$temp"' EXIT
+            cat > "$temp/check.php" <<'PHP'
+            <?php
+            require getcwd().'/vendor/autoload.php';
+            $app = require getcwd().'/bootstrap/app.php';
+            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+            $expected = json_decode(file_get_contents($argv[1]), true, 512, JSON_THROW_ON_ERROR);
+            $actual = Illuminate\Support\Facades\DB::table('migrations')->pluck('migration')->all();
+            $missing = array_values(array_diff($expected, $actual));
+            $unexpected = array_values(array_diff($actual, $expected));
+            echo 'Applied migrations: '.count($actual).PHP_EOL;
+            if ($missing || $unexpected) {
+                echo 'Pending legacy migrations: '.json_encode($missing).PHP_EOL;
+                echo 'Unexpected applied migrations: '.json_encode($unexpected).PHP_EOL;
+                exit(2);
+            }
+            if (Illuminate\Support\Facades\DB::connection()->getDriverName() !== 'mysql') {
+                echo "Unexpected database driver".PHP_EOL; exit(3);
+            }
+            $v = Illuminate\Support\Facades\DB::selectOne('SELECT VERSION() AS version');
+            echo 'Database version: '.$v->version.PHP_EOL;
+            foreach (['monitoring_capture_states','monitoring_capture_attempts','monitoring_records','monitoring_events','monitoring_email_settings','monitoring_email_deliveries'] as $table) {
+                if (Illuminate\Support\Facades\Schema::hasTable($table)) { echo 'Unexpected existing Monitoring table: '.$table.PHP_EOL; exit(4); }
+            }
+            $env = Dotenv\Dotenv::parse(file_get_contents(getcwd().'/.env'));
+            foreach (['MONITORING_CAPTURE_ENABLED','MONITORING_EMAIL_ENABLED'] as $key) {
+                foreach ([$env[$key] ?? null, getenv($key), $_SERVER[$key] ?? null, $_ENV[$key] ?? null] as $value) {
+                    if (!in_array(strtolower(trim((string)$value)), ['', 'false', '0', '(false)'], true)) { echo 'Unsafe flag: '.$key.PHP_EOL; exit(5); }
+                }
+            }
+            echo "Preflight: only the two new Monitoring migrations are pending; both flags disabled".PHP_EOL;
+            PHP
+            cat > "$temp/expected.json" <<'JSON'
+            ["0001_01_01_000000_create_users_table", "0001_01_01_000001_create_cache_table", "0001_01_01_000002_create_jobs_table", "2026_06_10_000100_create_centro_domain_tables", "2026_06_10_000200_create_billing_tables", "2026_06_17_000300_add_archived_at_to_notifications_table", "2026_06_17_000400_localize_existing_timestamps", "2026_06_17_000500_add_position_to_tasks_table", "2026_06_18_000600_add_attendance_profile_fields", "2026_06_18_000700_add_inps_code_to_absence_requests", "2026_06_19_000500_create_push_subscriptions_table", "2026_06_19_000800_add_medical_document_to_absence_requests", "2026_06_19_001000_create_company_documents_tables", "2026_06_19_001100_create_task_dependencies_table", "2026_06_22_000300_create_project_sections_table", "2026_06_22_000400_create_project_workspace_tables", "2026_06_23_000100_create_notification_preferences_table", "2026_06_23_000200_create_password_manager_tables", "2026_06_24_000300_add_sharing_to_password_vaults", "2026_06_24_000400_add_visibility_to_password_vaults", "2026_06_24_001000_add_compromise_cache_to_password_items", "2026_06_25_000100_expand_password_item_url_column", "2026_06_25_000200_add_category_to_company_documents", "2026_06_29_000100_create_company_messages_tables", "2026_06_29_000200_add_employee_code_to_profiles", "2026_06_29_000300_create_project_template_tables", "2026_07_01_000100_expand_project_template_tasks_table", "2026_07_01_000200_add_people_and_relative_dates_to_project_template_tasks", "2026_07_01_000300_add_dependencies_to_project_template_tasks", "2026_07_09_000100_create_admin_modules_tables", "2026_07_09_000200_add_workflow_fields_to_admin_modules", "2026_07_09_000300_add_parent_module_to_admin_modules", "2026_07_13_000100_add_standard_fields_to_admin_modules", "2026_07_14_000100_create_ai_agency_tables", "2026_07_14_000200_add_execution_data_to_ai_agency_steps", "2026_07_14_000300_reset_ai_agency_to_validated_analysis_flow", "2026_07_14_000400_add_pending_output_to_ai_agency_runs", "2026_07_14_000500_reconcile_completed_ai_agency_steps", "2026_07_14_000600_add_runtime_fields_to_ai_agency_steps", "2026_07_17_000100_add_high_usage_indexes", "2026_07_17_000200_add_password_manager_usage_indexes", "2026_07_23_000100_create_wordpress_provisionings_table", "2026_07_23_000200_add_service_and_figma_to_projects_table", "2026_07_23_000300_create_figma_integration", "2026_07_23_000400_add_figma_expiry_and_sync_metadata", "2026_07_24_000100_create_figma_design_systems_table", "2026_09_04_120000_create_dashboard_widget_settings_table", "2026_09_22_000100_add_role_permissions_user_states_and_audit_logs", "2026_09_22_000200_create_account_archive_requests_table", "2026_09_22_000300_expand_employee_profiles", "2026_09_22_000400_add_employee_field_permissions", "2026_09_22_000500_create_employee_dossier_items", "2026_09_22_000600_expand_password_credentials", "2026_09_22_000700_create_password_category_fields", "2026_09_22_000800_create_password_rotation_logs", "2026_09_25_000100_expand_attendance_management", "2026_09_25_000200_add_attendance_holiday_ranges", "2026_09_28_000100_add_document_access_and_message_schedules", "2026_09_28_000200_add_permission_and_state_to_audit_logs", "2026_09_28_000300_link_and_protect_audit_logs", "2026_10_01_000100_add_subtasks_to_project_template_tasks", "2026_10_01_000200_create_sviluppo_web_project_template", "2026_10_02_000100_create_section_availability_table", "2026_10_05_000100_add_manager_workspace_permissions", "2026_10_05_000100_add_personal_details_to_profiles", "2026_10_05_000200_add_employee_organization_options", "2026_10_06_000100_create_company_document_versions", "2026_10_08_000100_mark_existing_company_documents_read", "2026_10_14_000100_create_favorites_tables", "2026_10_14_000100_create_password_vault_user_preferences", "2026_10_14_000200_add_color_to_favorite_folders", "2026_10_14_000300_separate_favorite_groups", "2026_10_14_000400_add_favorite_categories_and_featured", "2026_10_14_000500_import_administration_favorites", "2026_10_14_000600_import_general_favorites", "2026_10_14_000700_add_tools_permission", "2026_10_16_000100_create_video_conversions_table", "2026_10_16_000200_fix_video_conversion_expiry_column", "2026_10_19_000100_add_recurring_attendance_holidays", "2026_10_20_000001_add_active_to_clients_table", "2026_10_20_000100_create_employee_dossier_expiry_reminders", "2026_10_20_000200_create_short_links", "2026_10_22_000000_add_company_phone_to_profiles_table", "2026_10_22_000100_create_inventory_tables", "2026_10_23_000000_remove_billing_tables", "2026_10_23_000100_add_model_path_to_inventory_items", "2026_10_27_000100_add_team_division_to_profiles", "2026_10_27_000200_create_github_settings_table", "2026_10_28_000100_create_airmail_tables", "2026_10_28_000200_add_link_mode_to_airmail_transfers", "2026_10_28_000300_fix_airmail_expiry_column", "2026_10_29_000100_add_absence_revocation_request", "2026_11_05_180000_create_report_sync_structure", "2026_11_05_190000_create_report_settings_table", "2026_11_06_000100_add_report_service_ownership", "2026_11_06_100000_add_report_sync_result", "2026_11_06_110000_add_report_profile_mapping_version", "2026_11_06_120000_remove_unused_client_fields", "2026_11_06_140000_create_drive_attachments_table", "2026_11_06_150000_add_client_hierarchy", "2026_11_09_150000_create_integration_api_tables", "2026_11_09_170000_expand_common_api", "2026_11_09_180000_create_api_write_keys", "2026_11_09_190000_make_api_connection_site_optional", "2026_11_09_200000_fix_api_connection_expiration_column", "2026_11_10_100000_create_google_calendar_integration", "2026_11_11_160000_unify_snow_completion_effect", "2026_11_12_120000_create_teamleader_settings", "2026_11_12_140000_add_teamleader_sync", "2026_11_12_160000_create_gmail_requests", "2026_11_12_180000_add_mail_message_processing", "2026_11_12_190000_create_gmail_ai_usage", "2026_12_01_100000_create_testing_site_settings_table", "2026_12_01_110000_create_testing_site_deletions_table", "2026_12_04_180000_create_smtp_provision_operations_table", "2026_12_04_190000_create_smtp_test_attempts_table"]
+            JSON
+            "$PHP" "$temp/check.php" "$temp/expected.json"
+            cat > "$temp/2026_12_11_000100_create_monitoring_tables.php" <<'MIGRATION'
+            <?php
+            
+            use Illuminate\Database\Migrations\Migration;
+            use Illuminate\Database\Schema\Blueprint;
+            use Illuminate\Support\Facades\Schema;
+            
+            return new class extends Migration {
+                public function up(): void
+                {
+                    Schema::create('monitoring_capture_states', function (Blueprint $t) {
+                        $t->uuid('connection_id')->primary();
+                        $t->string('fingerprint', 64);
+                        $t->uuid('generation');
+                        $t->timestamp('last_success_at')->nullable();
+                    });
+                    Schema::create('monitoring_capture_attempts', function (Blueprint $t) {
+                        $t->uuid('connection_id')->primary();
+                        $t->timestamp('last_attempt_at')->nullable();
+                        $t->string('error_code')->nullable();
+                    });
+                    Schema::create('monitoring_records', function (Blueprint $t) {
+                        $t->uuid('connection_id');
+                        $t->string('module', 40);
+                        $t->string('entity_id', 36);
+                        $t->text('payload');
+                        $t->primary(['connection_id', 'module', 'entity_id']);
+                    });
+                    Schema::create('monitoring_events', function (Blueprint $t) {
+                        $t->bigIncrements('id');
+                        $t->uuid('connection_id')->index();
+                        $t->string('module', 40);
+                        $t->string('entity_id', 36);
+                        $t->string('event_type', 50);
+                        $t->text('changed_fields');
+                        $t->timestamp('changed_at');
+                        $t->index(['connection_id', 'module', 'id']);
+                    });
+                }
+            
+                public function down(): void
+                {
+                    Schema::dropIfExists('monitoring_events');
+                    Schema::dropIfExists('monitoring_capture_attempts');
+                    Schema::dropIfExists('monitoring_records');
+                    Schema::dropIfExists('monitoring_capture_states');
+                }
+            };
+            
+            MIGRATION
+            cat > "$temp/2026_12_11_000200_create_monitoring_email_tables.php" <<'MIGRATION'
+            <?php
+            
+            use Illuminate\Database\Migrations\Migration;
+            use Illuminate\Database\Schema\Blueprint;
+            use Illuminate\Support\Facades\Schema;
+            
+            return new class extends Migration {
+                public function up(): void
+                {
+                    Schema::create('monitoring_email_settings', function (Blueprint $t) {
+                        $t->uuid('connection_id')->primary();
+                        $t->boolean('enabled')->default(false);
+                        $t->timestamps();
+                    });
+                    Schema::create('monitoring_email_deliveries', function (Blueprint $t) {
+                        $t->uuid('connection_id');
+                        $t->string('kind', 20);
+                        $t->string('fingerprint', 64);
+                        $t->string('dedupe_key', 100)->nullable();
+                        $t->unsignedBigInteger('last_event_id')->default(0);
+                        $t->timestamp('last_attempt_at')->nullable();
+                        $t->timestamp('last_success_at')->nullable();
+                        $t->string('error_code')->nullable();
+                        $t->primary(['connection_id', 'kind']);
+                    });
+                }
+            
+                public function down(): void
+                {
+                    Schema::dropIfExists('monitoring_email_deliveries');
+                    Schema::dropIfExists('monitoring_email_settings');
+                }
+            };
+            
+            MIGRATION
+            "$PHP" artisan migrate --pretend --force --realpath --path="$temp" --no-interaction
+            "$PHP" artisan centro:backup manual --no-interaction
+            echo "CONTROLLED PREFLIGHT COMPLETE"
