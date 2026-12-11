@@ -20,6 +20,23 @@ Route::get('/developers/openapi.json', [\App\Http\Controllers\DeveloperPortalCon
 Route::get('/developers/monitoring-openapi.json', [\App\Http\Controllers\MonitoringController::class, 'openapi'])->name('developers.monitoring.openapi');
 Route::get('/developers/{page?}', [\App\Http\Controllers\DeveloperPortalController::class, 'show'])->name('developers.show');
 
+// Dedicated read-only browser access. No Centro authentication is created.
+Route::prefix('monitoring/dotta')->name('monitoring.dotta.')->withoutMiddleware([
+    \App\Http\Middleware\AuditUserActions::class,
+    \App\Http\Middleware\EnsureActiveAccount::class,
+    \App\Http\Middleware\EnforceRolePermissions::class,
+    \App\Http\Middleware\EnforceSectionAvailability::class,
+    \App\Http\Middleware\HandleInertiaRequests::class,
+])->controller(\App\Http\Controllers\MonitoringDottaController::class)->group(function () {
+    Route::get('/', 'index')->name('index');
+    Route::post('/login', 'login')->middleware('throttle:10,1')->name('login');
+    Route::post('/logout', 'logout')->name('logout');
+    Route::get('/data/{endpoint}', 'data')->where('endpoint', 'snapshot|events|health')->middleware('throttle:120,1')->name('data.list');
+    Route::get('/data/{endpoint}/{type}/{id}', 'data')->where('endpoint', 'items')->where('type', '[a-z_]+')->whereUuid('id')->middleware('throttle:120,1')->name('data.item');
+    Route::get('/setup', 'setup')->middleware('auth')->name('setup');
+    Route::post('/setup', 'configure')->middleware(['auth', 'throttle:5,1'])->name('configure');
+});
+
 Route::get('/', function () {
     return auth()->check()
         ? redirect()->route('dashboard')

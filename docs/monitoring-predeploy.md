@@ -299,3 +299,39 @@ mantiene il cursore precedente. Un'interruzione dopo accettazione SMTP
 ma prima del salvataggio del cursore può produrre una ripetizione:
 deduplicare per `event_id`. In caso di rifiuto per dimensione del messaggio,
 non troncare il report: il tentativo fallisce e viene conservato il cursore.
+
+### Accesso browser privato Dotta
+
+`/monitoring/dotta` è un portale separato: non autentica un account Centro e
+non crea né conserva token Sanctum. La configurazione
+`MONITORING_DOTTA_CONNECTION_ID` identifica esclusivamente la connessione
+Monitoring definitiva; la connessione, il proprietario attivo, l'utente di
+riferimento, gli scope e i permessi effettivi vengono verificati a ogni lettura.
+Le quattro operazioni usano gli stessi handler e filtri Monitoring, senza
+modificare le API Bearer. La pagina non include il layout o navigazione Centro.
+
+Il proprietario della connessione, autenticato normalmente in Centro, apre
+`/monitoring/dotta/setup`, conferma la password Centro e sceglie una password
+Dotta distinta di almeno 20 byte. Il solo hash, la versione e l'ID connessione
+sono salvati atomicamente in `storage/app/monitoring-dotta/credential.json`
+(directory 0700, file 0600), non pubblica e fuori dai dischi serviti via web.
+La credenziale può essere cambiata o revocata dalla stessa pagina. Non passare
+password via URL, repository, log, CLI o email.
+
+Cookie dedicato Secure, HttpOnly, SameSite Strict, limitato al percorso del
+portale; sessione server-side in cache con 30 minuti di inattività e 8 ore
+massime. La revoca/scadenza della connessione, cambi di permessi o di password,
+logout e pulizia della cache invalidano la sessione. Il form usa CSRF; le
+richieste di login e lettura sono limitate. Il flusso Dotta non concede alcuna
+autorizzazione nelle altre aree di Centro (un eventuale login Centro preesistente
+rimane indipendente). Nessun dato viene memorizzato in localStorage.
+
+Il browser può conservare il cursore tramite il JSON restituito; il portale
+mantiene il cursore nella memoria della scheda mentre è aperta. Il pulsante
+"Eventi da questo snapshot" usa il watermark dello snapshot dello stesso
+modulo. WebMCP è opzionale e registra quattro strumenti di sola lettura solo
+in browser che espongono la relativa API; non c'è un server MCP pubblico.
+
+Produzione: `MONITORING_EMAIL_ENABLED=false`, impostazione di invio della
+connessione disabilitata; `MONITORING_CAPTURE_ENABLED=true`,
+`MONITORING_CAPTURE_INTERVAL_MINUTES=5`. Nessuna nuova migrazione richiesta.

@@ -23,6 +23,10 @@ class MonitoringAccess
 
     public function context(Request $request): array
     {
+        // Separate browser-only authentication; the Bearer API path remains unchanged.
+        if ($request->routeIs('monitoring.dotta.data.*')) {
+            return app(MonitoringDottaAccess::class)->context($request);
+        }
         $connection = app(CommonApiAccess::class)->connection($request, 'monitoring:read');
         abort_unless($request->isSecure() || app()->environment('local', 'testing'), 403);
         abort_unless($request->attributes->get('api_token')->expires_at && !array_diff($connection->scopes, self::SCOPES) && !array_diff($connection->scopes, $request->attributes->get('api_token')->abilities) && !array_diff($request->attributes->get('api_token')->abilities, self::SCOPES), 403);

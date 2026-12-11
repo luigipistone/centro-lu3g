@@ -3,6 +3,7 @@
 $interval = filter_var(env('MONITORING_CAPTURE_INTERVAL_MINUTES', 5), FILTER_VALIDATE_INT);
 
 return [
+    'dotta' => ['connection_id' => env('MONITORING_DOTTA_CONNECTION_ID')],
     'capture' => [
         'enabled' => env('MONITORING_CAPTURE_ENABLED', false),
         // Divisors of one hour keep cron intervals uniform across the hour boundary.
