@@ -1,17 +1,17 @@
-name: Monitoring production preflight (no deploy)
+name: Monitoring controlled production release
 on:
   push:
     branches: [monitoring-controlled-preflight-20261211]
 permissions:
   contents: read
 concurrency:
-  group: centro-monitoring-preflight
+  group: centro-lu3g-production
   cancel-in-progress: false
 jobs:
   preflight:
     runs-on: ubuntu-latest
     steps:
-      - name: Check production database and make backup
+      - name: Recheck database, verify backup and deploy pinned release
         uses: appleboy/ssh-action@v1.2.2
         with:
           host: ${{ secrets.PLESK_HOST }}
@@ -23,6 +23,13 @@ jobs:
             set -euo pipefail
             cd /var/www/vhosts/lu3g.com/centro.lu3g.com
             PHP=/opt/plesk/php/8.3/bin/php
+            GIT_DIR=/var/www/vhosts/lu3g.com/git/centro-lu3g
+            BASE=4e49d097047ecaf9b757c4190588a0b55b7fe05e
+            RELEASE=3100687990d88496297c6d0871cc7fad79fdcfb8
+            exec 9>/tmp/centro-lu3g-deploy.lock
+            flock -n 9
+            test "$(git -C "$GIT_DIR" rev-parse HEAD)" = "$BASE" || { echo "Unexpected live revision"; exit 10; }
+            test ! -f storage/framework/down || { echo "Existing maintenance mode"; exit 10; }
             temp=$(mktemp -d)
             trap 'rm -rf -- "$temp"' EXIT
             cat > "$temp/check.php" <<'PHP'
@@ -154,20 +161,52 @@ jobs:
             require getcwd().'/vendor/autoload.php';
             $app = require getcwd().'/bootstrap/app.php';
             $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-            try {
-                $backup = $app->make(App\Services\CentroBackupService::class)->create('manual');
-                $disk = Illuminate\Support\Facades\Storage::disk('local');
-                if ($backup->status !== 'completed' || !$backup->storage_path || !$disk->exists($backup->storage_path) ||
-                    $disk->size($backup->storage_path) <= 0 || $disk->size($backup->storage_path) !== (int) $backup->size_bytes ||
-                    !$backup->tables_count || $disk->getVisibility($backup->storage_path) !== 'private') {
-                    echo 'Backup integrity check failed'.PHP_EOL; exit(6);
-                }
-                $checksum = hash_file('sha256', $disk->path($backup->storage_path));
-                if (!$checksum) { echo 'Backup checksum unavailable'.PHP_EOL; exit(6); }
-                echo 'Backup verified ID='.$backup->id.' bytes='.$backup->size_bytes.' tables='.$backup->tables_count.' sha256='.$checksum.PHP_EOL;
-            } catch (Throwable $e) {
-                echo 'Backup failed; no deployment authorized'.PHP_EOL; exit(6);
+            $backup = Illuminate\Support\Facades\DB::table('backup_runs')->where('id', '52ef2b21-1c56-4d11-a874-827f982488da')->first();
+            $disk = Illuminate\Support\Facades\Storage::disk('local');
+            if (!$backup || $backup->status !== 'completed' || !$disk->exists($backup->storage_path) ||
+                $disk->size($backup->storage_path) !== 28470325 ||
+                hash_file('sha256', $disk->path($backup->storage_path)) !== 'f443b70432a7fa02b57c35e94e4a1af8076de044c931368c6fa5ce891ed3a8dd' ||
+                $disk->getVisibility($backup->storage_path) !== 'private') {
+                echo 'Verified backup no longer matches'.PHP_EOL; exit(11);
             }
+            echo 'Verified backup confirmed'.PHP_EOL;
             PHP
             "$PHP" "$temp/backup.php"
-            echo "CONTROLLED PREFLIGHT COMPLETE"
+            git -C "$GIT_DIR" show "$BASE":scripts/deploy-production.sh > "$temp/deploy-original.sh"
+            cmp -s "$temp/deploy-original.sh" scripts/deploy-production.sh || { echo "Unexpected live deployment script"; exit 12; }
+            cat > "$temp/prepare.php" <<'PHP'
+            <?php
+            $script = file_get_contents($argv[1]);
+            $fetch = 'git -C "$GIT_DIR" fetch origin "+refs/heads/${BRANCH}:refs/heads/${BRANCH}"';
+            $migration = '"$PHP_BIN" artisan migrate --force';
+            if (substr_count($script, $fetch) !== 1 || substr_count($script, $migration) !== 1) { echo "Unexpected script structure".PHP_EOL; exit(12); }
+            $script = str_replace($fetch, $fetch."\n".'    test "$(git -C "$GIT_DIR" rev-parse "$BRANCH")" = "$MONITORING_EXPECTED_RELEASE" || { log "Unexpected release revision"; return 1; }', $script);
+            $script = str_replace($migration, '"$PHP_BIN" "$MONITORING_PREFLIGHT_CHECK" "$MONITORING_EXPECTED_MIGRATIONS"'."\n".'    "$PHP_BIN" artisan migrate --force --path=database/migrations/2026_12_11_000100_create_monitoring_tables.php --path=database/migrations/2026_12_11_000200_create_monitoring_email_tables.php --no-interaction', $script);
+            file_put_contents($argv[2], $script);
+            PHP
+            "$PHP" "$temp/prepare.php" "$temp/deploy-original.sh" "$temp/deploy-controlled.sh"
+            export CENTRO_LU3G_DEPLOY_LOCKED=1
+            export DEPLOY_BRANCH=monitoring-controlled-release-20261211
+            export MONITORING_EXPECTED_RELEASE="$RELEASE"
+            export MONITORING_PREFLIGHT_CHECK="$temp/check.php"
+            export MONITORING_EXPECTED_MIGRATIONS="$temp/expected.json"
+            bash "$temp/deploy-controlled.sh"
+            cat > "$temp/post.php" <<'PHP'
+            <?php
+            require getcwd().'/vendor/autoload.php';
+            $app = require getcwd().'/bootstrap/app.php';
+            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+            $expected = json_decode(file_get_contents($argv[1]), true, 512, JSON_THROW_ON_ERROR);
+            $expected = array_merge($expected, ['2026_07_13_000200_create_orchestrator_tables','2026_07_14_000100_separate_orchestrator_analysis_and_workflows','2026_07_14_000200_remove_orchestrator','2026_12_11_000100_create_monitoring_tables','2026_12_11_000200_create_monitoring_email_tables']);
+            $actual = Illuminate\Support\Facades\DB::table('migrations')->pluck('migration')->all();
+            if (count($actual) !== count($expected) || array_diff($actual,$expected) || array_diff($expected,$actual)) { echo 'Unexpected post-deploy migration history'.PHP_EOL; exit(13); }
+            foreach (['monitoring_capture_states','monitoring_capture_attempts','monitoring_records','monitoring_events','monitoring_email_settings','monitoring_email_deliveries'] as $table) {
+                if (!Illuminate\Support\Facades\Schema::hasTable($table)) { echo 'Missing Monitoring table'.PHP_EOL; exit(13); }
+            }
+            if (config('monitoring.capture.enabled') !== false || config('monitoring.email.enabled') !== false || config('monitoring.capture.interval_minutes') !== 5) { echo 'Unsafe effective monitoring configuration'.PHP_EOL; exit(13); }
+            echo 'Post-deploy verified: 121 migrations, six new tables, both flags false, interval five minutes'.PHP_EOL;
+            PHP
+            "$PHP" "$temp/post.php" "$temp/expected.json"
+            test "$(git -C "$GIT_DIR" rev-parse HEAD)" = "$RELEASE" || { echo "Unexpected live revision after deployment"; exit 14; }
+            "$PHP" artisan route:list --path=api/v1/monitoring --no-interaction
+            echo "CONTROLLED RELEASE COMPLETE"
