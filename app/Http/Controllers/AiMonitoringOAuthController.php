@@ -1,0 +1,248 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Services\AiMonitoringAccess;
+use App\Services\MonitoringAccess;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+class AiMonitoringOAuthController extends Controller
+{
+    public function __construct(private AiMonitoringAccess $access) {}
+
+    private function secure(Request $r): void
+    {
+        abort_unless($r->isSecure() || app()->environment('local', 'testing'), 403);
+    }
+
+    private function json(array $data, int $status = 200)
+    {
+        return response()->json($data, $status, AiMonitoringController::headers());
+    }
+
+    private function error(string $code, int $status = 400)
+    {
+        return $this->json(['error' => $code], $status);
+    }
+
+    public function resource(Request $r)
+    {
+        $this->secure($r);
+
+        return $this->json(['resource' => route('monitoring.ai.mcp'), 'authorization_servers' => [route('monitoring.ai.oauth.issuer')], 'scopes_supported' => MonitoringAccess::SCOPES, 'bearer_methods_supported' => ['header']]);
+    }
+
+    public function metadata(Request $r)
+    {
+        $this->secure($r);
+
+        return $this->json(['issuer' => route('monitoring.ai.oauth.issuer'), 'authorization_endpoint' => route('monitoring.ai.oauth.authorize'),
+            'token_endpoint' => route('monitoring.ai.oauth.token'), 'registration_endpoint' => route('monitoring.ai.oauth.register'), 'revocation_endpoint' => route('monitoring.ai.oauth.revoke'),
+            'response_types_supported' => ['code'], 'grant_types_supported' => ['authorization_code', 'refresh_token'], 'token_endpoint_auth_methods_supported' => ['none'],
+            'revocation_endpoint_auth_methods_supported' => ['none'], 'code_challenge_methods_supported' => ['S256'], 'scopes_supported' => MonitoringAccess::SCOPES]);
+    }
+
+    private function validRedirect(string $uri): bool
+    {
+        if (strlen($uri) > 2048 || preg_match('/[\x00-\x20\x7f]/', $uri)) {
+            return false;
+        }
+        $p = parse_url($uri);
+        if (! $p || empty($p['host']) || isset($p['fragment']) || isset($p['user']) || isset($p['pass'])) {
+            return false;
+        }
+
+        return ($p['scheme'] ?? null) === 'https' || (($p['scheme'] ?? null) === 'http' && in_array($p['host'], ['127.0.0.1', '[::1]', 'localhost'], true));
+    }
+
+    public function register(Request $r)
+    {
+        $this->secure($r);
+        $uris = $r->input('redirect_uris');
+        $name = $r->input('client_name', 'MCP client');
+        if (! is_array($uris) || count($uris) < 1 || count($uris) > 5 || ! is_string($name) || mb_strlen($name) > 120 || $r->input('token_endpoint_auth_method', 'none') !== 'none') {
+            return $this->error('invalid_client_metadata');
+        }
+        foreach ($uris as $uri) {
+            if (! is_string($uri) || ! $this->validRedirect($uri)) {
+                return $this->error('invalid_redirect_uri');
+            }
+        }
+        $id = (string) Str::uuid();
+        DB::table('ai_monitoring_oauth_clients')->insert(['id' => $id, 'name' => $name, 'redirect_uris' => json_encode(array_values($uris)), 'created_at' => now()]);
+
+        return $this->json(['client_id' => $id, 'client_id_issued_at' => now()->timestamp, 'client_name' => $name, 'redirect_uris' => array_values($uris), 'token_endpoint_auth_method' => 'none', 'grant_types' => ['authorization_code', 'refresh_token'], 'response_types' => ['code']], 201);
+    }
+
+    private function authorization(Request $r): ?array
+    {
+        $p = $r->only(['client_id', 'redirect_uri', 'response_type', 'code_challenge', 'code_challenge_method', 'state', 'scope', 'resource']);
+        foreach ($p as $value) {
+            if (! is_string($value) || strlen($value) > 4096) {
+                return null;
+            }
+        }
+        if (($p['response_type'] ?? '') !== 'code' || ($p['code_challenge_method'] ?? '') !== 'S256' || ! preg_match('/^[A-Za-z0-9_-]{43}$/D', $p['code_challenge'] ?? '')) {
+            return null;
+        }
+        if (($p['resource'] ?? route('monitoring.ai.mcp')) !== route('monitoring.ai.mcp')) {
+            return null;
+        }
+        $client = DB::table('ai_monitoring_oauth_clients')->where('id', $p['client_id'] ?? '')->first();
+        if (! $client || ! in_array($p['redirect_uri'] ?? '', json_decode($client->redirect_uris, true), true)) {
+            return null;
+        }
+        $scopes = array_values(array_unique(explode(' ', trim($p['scope'] ?? 'monitoring:read'))));
+        if (array_diff($scopes, MonitoringAccess::SCOPES) || ! in_array('monitoring:read', $scopes, true)) {
+            return null;
+        }
+
+        return [$p, $client, $scopes];
+    }
+
+    public function authorize(Request $r)
+    {
+        $this->secure($r);
+        $auth = $this->authorization($r);
+        if (! $auth) {
+            return $this->error('invalid_request');
+        }
+        [$p,$client,$scopes] = $auth;
+        $owner = $r->user()?->id;
+        abort_unless($owner && MonitoringAccess::role($owner), 403);
+        $connections = DB::table('ai_monitoring_connections')->where('owner_id', $owner)->whereNull('revoked_at')->where('expires_at', '>', now())->get(['id', 'name', 'scopes', 'policy', 'expires_at']);
+        $connections = $connections->filter(fn ($c) => ! array_diff($scopes, json_decode($c->scopes, true)));
+        if ($r->isMethod('GET')) {
+            return response()->view('ai-monitoring-consent', ['params' => $p, 'client' => $client, 'connections' => $connections, 'scopes' => $scopes])
+                ->withHeaders(AiMonitoringController::headers())->header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+        }
+        if ($r->input('decision') === 'deny') {
+            return $this->callback($p, ['error' => 'access_denied']);
+        }
+        if ($r->input('decision') !== 'allow') {
+            return $this->error('invalid_request');
+        }
+        $row = $this->access->connection((string) $r->input('connection_id'));
+        $c = $row && $row->owner_id === $owner ? $this->access->effective($row) : null;
+        if (! $c || array_diff($scopes, $c->scopes)) {
+            return $this->error('access_denied', 403);
+        }
+        // A generic discovery scope means the owner consents to the explicitly selected
+        // agent's configured modules. Specific requested scopes restrict the grant.
+        $authorized = count($scopes) === 1 ? $c->scopes : $scopes;
+        $allowed = array_map(fn ($m) => "monitoring:$m:read", MonitoringAccess::allowedModules($c, $owner));
+        $authorized = array_values(array_intersect($authorized, ['monitoring:read', ...$allowed]));
+        if (count($authorized) < 2 || array_diff($scopes, $authorized)) {
+            return $this->error('invalid_scope');
+        }
+        $code = $this->access->issue($c, 'code', 5, $client->id, null, ['challenge' => $p['code_challenge'], 'redirect_uri' => $p['redirect_uri'], 'scopes' => $authorized, 'resource' => route('monitoring.ai.mcp')]);
+        $this->access->log($c, 'oauth', 'authorize', 200);
+
+        return $this->callback($p, ['code' => $code]);
+    }
+
+    private function callback(array $params, array $result)
+    {
+        if (isset($params['state'])) {
+            $result['state'] = $params['state'];
+        }
+
+        return redirect()->away($params['redirect_uri'].(str_contains($params['redirect_uri'], '?') ? '&' : '?').http_build_query($result, '', '&', PHP_QUERY_RFC3986))->withHeaders(AiMonitoringController::headers());
+    }
+
+    public function token(Request $r)
+    {
+        $this->secure($r);
+        $client = $r->input('client_id');
+        $type = $r->input('grant_type');
+        if (! is_string($client) || ! DB::table('ai_monitoring_oauth_clients')->where('id', $client)->exists()) {
+            return $this->error('invalid_client');
+        }
+        if ($r->input('resource', route('monitoring.ai.mcp')) !== route('monitoring.ai.mcp')) {
+            return $this->error('invalid_target');
+        }
+        if (! in_array($type, ['authorization_code', 'refresh_token'], true)) {
+            return $this->error('unsupported_grant_type');
+        }
+        $kind = $type === 'authorization_code' ? 'code' : 'refresh';
+        $secret = $r->input($kind === 'code' ? 'code' : 'refresh_token');
+        if (! is_string($secret) || ! preg_match('/^[a-f0-9]{64}$/D', $secret)) {
+            return $this->error('invalid_grant');
+        }
+
+        return DB::transaction(function () use ($r, $client, $kind, $secret) {
+            $g = DB::table('ai_monitoring_grants')->where('digest', hash('sha256', $secret))->where('kind', $kind)->lockForUpdate()->first();
+            if (! $g || $g->client_id !== $client) {
+                return $this->error('invalid_grant');
+            }
+            if ($g->used_at) {
+                if ($kind === 'refresh') {
+                    DB::table('ai_monitoring_grants')->where('family', $g->family)->delete();
+                }
+
+                return $this->error('invalid_grant');
+            }
+            $c = $this->access->grantContext($g);
+            if (! $c) {
+                return $this->error('invalid_grant');
+            }
+            $context = json_decode($g->context, true);
+            if (($context['resource'] ?? null) !== route('monitoring.ai.mcp')) {
+                return $this->error('invalid_target');
+            }
+            if ($kind === 'code') {
+                $verifier = $r->input('code_verifier');
+                if (! is_string($verifier) || ! preg_match('/^[A-Za-z0-9._~-]{43,128}$/D', $verifier) || $r->input('redirect_uri') !== $context['redirect_uri'] ||
+                    ! hash_equals($context['challenge'], rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '='))) {
+                    return $this->error('invalid_grant');
+                }
+            }
+            $scopes = $context['scopes'];
+            if ($r->filled('scope')) {
+                $scope = $r->input('scope');
+                if (! is_string($scope)) {
+                    return $this->error('invalid_scope');
+                }
+                $requested = array_values(array_unique(explode(' ', trim($scope))));
+                if (array_diff($requested, $scopes) || ! in_array('monitoring:read', $requested, true)) {
+                    return $this->error('invalid_scope');
+                }
+                $scopes = $requested;
+            }
+            DB::table('ai_monitoring_grants')->where('digest', $g->digest)->update(['used_at' => now()]);
+            if ($kind === 'refresh') {
+                DB::table('ai_monitoring_grants')->where('family', $g->family)->where('kind', 'access')->delete();
+            }
+            $access = $this->access->issue($c, 'access', 10, $client, $g->family, ['scopes' => $scopes, 'resource' => $context['resource']]);
+            // Fixed family maximum lifetime from original consent: refresh never extends beyond it.
+            $deadline = $context['deadline'] ?? min(now()->addDays(30)->timestamp, $c->expires_at->timestamp);
+            $minutes = max(0, (int) floor(($deadline - now()->timestamp) / 60));
+            if ($minutes < 1) {
+                DB::table('ai_monitoring_grants')->where('family', $g->family)->delete();
+
+                return $this->error('invalid_grant');
+            }
+            $refresh = $this->access->issue($c, 'refresh', $minutes, $client, $g->family, ['scopes' => $scopes, 'deadline' => $deadline, 'resource' => $context['resource']]);
+            $this->access->log($c, 'oauth', $kind === 'code' ? 'token' : 'refresh', 200);
+
+            return $this->json(['access_token' => $access, 'token_type' => 'Bearer', 'expires_in' => max(0, min(600, $c->expires_at->timestamp - now()->timestamp)), 'refresh_token' => $refresh, 'scope' => implode(' ', $scopes)]);
+        });
+    }
+
+    public function revoke(Request $r)
+    {
+        $this->secure($r);
+        $secret = $r->input('token');
+        $client = $r->input('client_id');
+        if (is_string($secret) && is_string($client) && preg_match('/^[a-f0-9]{64}$/D',$secret)) {
+            $g = DB::table('ai_monitoring_grants')->where('digest',hash('sha256',$secret))->where('client_id',$client)->first();
+            if ($g) {
+                DB::table('ai_monitoring_grants')->where('family',$g->family)->delete();
+            }
+        }
+
+        return $this->json([]);
+    }
+}

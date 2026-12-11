@@ -67,6 +67,14 @@ class MonitoringController extends Controller
         return response()->json(['openapi' => '3.0.3', 'info' => ['title' => 'Centro Monitoring', 'version' => '1.0'], 'servers' => [['url' => 'https://centro.lu3g.com/api/v1']], 'security' => [['bearerAuth' => []]], 'paths' => $paths, 'components' => ['securitySchemes' => ['bearerAuth' => ['type' => 'http', 'scheme' => 'bearer']], 'schemas' => $schemas]]);
     }
 
+    private function captureSource(\App\Models\ApiConnection $c, string $user): array
+    {
+        if (!$c instanceof \App\Models\AiMonitoringContext) return [$c->id, MonitoringCapture::fingerprint($c,$user), MonitoringCapture::fingerprint($c,$user)];
+        $access=app(\App\Services\AiMonitoringAccess::class);
+        $shared=$access->captureContext($c);
+        return [$c->capture_id, $shared ? MonitoringCapture::fingerprint($shared,$user) : '', $access->fingerprint($c)];
+    }
+
     private function envelope(array $data, ?string $cursor = null): array
     {
         return ['schema_version' => '1.0', 'generated_at' => now()->utc()->toIso8601String(), 'timezone' => 'Europe/Rome', 'next_cursor' => $cursor, 'has_more' => $cursor !== null, 'data' => $data];
@@ -75,12 +83,13 @@ class MonitoringController extends Controller
     public function snapshot(Request $r)
     {
         [$c, $user] = $this->access->context($r);
+        [$captureId,$captureFingerprint,$bindingFingerprint]=$this->captureSource($c,$user);
         $filters = $r->validate(['modules' => 'sometimes|string|max:1000', 'from' => 'sometimes|date_format:Y-m-d', 'to' => 'sometimes|date_format:Y-m-d|after_or_equal:from', 'limit' => 'sometimes|integer|min:1|max:100', 'cursor' => 'sometimes|string|max:4096', 'status' => 'sometimes|string|max:40', 'priority' => 'sometimes|string|max:40', 'client_id' => 'sometimes|uuid', 'project_id' => 'sometimes|uuid', 'updated_since' => 'sometimes|date', 'assigned_to_me' => 'sometimes|boolean', 'followed_by_me' => 'sometimes|boolean']);
         $modules = $this->access->modules($r, $c);
         $limit = (int) ($filters['limit'] ?? 100);
-        $fingerprint = hash('sha256', json_encode([MonitoringCapture::fingerprint($c, $user), array_diff_key($filters, ['cursor' => true])]));
-        $state = DB::table('monitoring_capture_states')->where('connection_id', $c->id)->where('fingerprint', MonitoringCapture::fingerprint($c, $user))->first();
-        $watermark = $state ? Crypt::encryptString(json_encode(['binding' => hash('sha256', json_encode([MonitoringCapture::fingerprint($c, $user), $modules, $state->generation])), 'after' => (int) DB::table('monitoring_events')->where('connection_id', $c->id)->max('id')])) : null;
+        $fingerprint = hash('sha256', json_encode([$bindingFingerprint, array_diff_key($filters, ['cursor' => true])]));
+        $state = DB::table('monitoring_capture_states')->where('connection_id', $captureId)->where('fingerprint', $captureFingerprint)->first();
+        $watermark = $state ? Crypt::encryptString(json_encode(['binding' => hash('sha256', json_encode([$bindingFingerprint, $modules, $state->generation])), 'after' => (int) DB::table('monitoring_events')->where('connection_id', $captureId)->max('id')])) : null;
         $position = [0, ''];
         if ($r->filled('cursor')) {
             try { $decoded = Crypt::decryptString($r->query('cursor')); $payload = json_decode($decoded, true); } catch (\Throwable) { abort(410); }
@@ -141,8 +150,9 @@ class MonitoringController extends Controller
     public function health(Request $r)
     {
         [$c, $user] = $this->access->context($r);
-        $state = DB::table('monitoring_capture_states')->where('connection_id', $c->id)->where('fingerprint', MonitoringCapture::fingerprint($c, $user))->first();
-        $attempt = DB::table('monitoring_capture_attempts')->where('connection_id', $c->id)->first();
+        [$captureId,$captureFingerprint]=$this->captureSource($c,$user);
+        $state = DB::table('monitoring_capture_states')->where('connection_id', $captureId)->where('fingerprint', $captureFingerprint)->first();
+        $attempt = DB::table('monitoring_capture_attempts')->where('connection_id', $captureId)->first();
         return response()->json($this->envelope([['last_capture_attempt_at' => $attempt?->last_attempt_at, 'capture_error_code' => $attempt?->error_code, 'connection_expires_at' => $c->expires_at->toIso8601String(), 'sources' => app(\App\Services\MonitoringHealth::class)->sources($this->access->modules($r, $c), $user), 'event_feed' => $state ? 'initialized' : 'not_configured', 'last_capture_at' => $state?->last_success_at, 'capture_status' => $attempt?->error_code ? 'error' : (!$state ? 'not_configured' : (\Carbon\Carbon::parse($state->last_success_at)->lt(now()->subMinutes(max(5, 2 * config('monitoring.capture.interval_minutes', 5)))) ? 'stale' : 'ok')), 'unavailable_sources' => ['accounting' => 'not_configured', 'hosting_domain_ssl' => 'unknown', 'repository_jobs' => 'unknown'], 'email_feed' => config('monitoring.email.enabled') && DB::table('monitoring_email_settings')->where('connection_id', $c->id)->where('enabled', true)->exists() ? 'enabled' : 'not_configured']]));
     }
 
@@ -151,10 +161,10 @@ class MonitoringController extends Controller
         [$c, $user] = $this->access->context($r);
         $r->validate(['cursor' => 'sometimes|string|max:4096', 'limit' => 'sometimes|integer|min:1|max:100']);
         $modules = $this->access->modules($r, $c);
-        $fingerprint = MonitoringCapture::fingerprint($c, $user);
-        $state = DB::table('monitoring_capture_states')->where('connection_id', $c->id)->first();
+        [$captureId,$fingerprint,$bindingFingerprint]=$this->captureSource($c,$user);
+        $state = DB::table('monitoring_capture_states')->where('connection_id', $captureId)->first();
         abort_unless($state && $state->fingerprint === $fingerprint, $r->filled('cursor') ? 410 : 503, 'Registro eventi non inizializzato.');
-        $binding = hash('sha256', json_encode([$fingerprint, $modules, $state->generation]));
+        $binding = hash('sha256', json_encode([$bindingFingerprint, $modules, $state->generation]));
         $after = 0;
         if ($r->filled('cursor')) {
             try { $payload = json_decode(Crypt::decryptString($r->query('cursor')), true); } catch (\Throwable) { abort(410); }
@@ -162,15 +172,30 @@ class MonitoringController extends Controller
             $after = (int) $payload['after'];
         }
         $limit = (int) $r->input('limit', 100);
-        $rows = DB::table('monitoring_events')->where('connection_id', $c->id)->whereIn('module', $modules)->where('id', '>', $after)->orderBy('id')->limit($limit + 1)->get();
+        $query = DB::table('monitoring_events')->where('connection_id', $captureId)->whereIn('module', $modules)->where('id', '>', $after);
+        $ai = $c instanceof \App\Models\AiMonitoringContext;
+        $watermark = null;
+        if ($ai) {
+            // Apply the grant inside the event query, before counting/pagination.
+            // A hidden event never changes has_more or the visible result size.
+            $watermark = (int) ((clone $query)->max('id') ?? $after);
+            $query->where('id', '<=', $watermark)->where(function ($visible) use ($c, $modules) {
+                $visible->whereRaw('1 = 0');
+                foreach ($modules as $module) {
+                    $visible->orWhere(fn ($q) => $q->where('module', $module)->whereIn('entity_id', $this->records->query($c, $module)->select('id')));
+                }
+            });
+        }
+        $rows = $query->orderBy('id')->limit($limit + 1)->get();
         $data = [];
         foreach ($rows->take($limit) as $event) {
             $after = $event->id;
             $record = $this->records->query($c, $event->module)->where('id', $event->entity_id)->first();
-            if (!$record && $event->event_type !== 'removed_from_view') continue;
+            if (!$record && ($c instanceof \App\Models\AiMonitoringContext || $event->event_type !== 'removed_from_view')) continue;
             $item = $record ? $this->records->serialize($c, $event->module, $record, $user) : ['entity_id' => $event->entity_id, 'entity_type' => $event->module];
-            $data[] = [...$item, 'event_id' => (string) $event->id, 'event_type' => $event->module.'.'.$event->event_type, 'changed_at' => \Carbon\Carbon::parse($event->changed_at, 'Europe/Rome')->toIso8601String(), 'changed_fields' => $record ? json_decode($event->changed_fields, true) : []];
+            $data[] = [...$item, 'event_id' => $ai ? hash_hmac('sha256', $c->id.':'.$event->id, config('app.key')) : (string) $event->id, 'event_type' => $event->module.'.'.$event->event_type, 'changed_at' => \Carbon\Carbon::parse($event->changed_at, 'Europe/Rome')->toIso8601String(), 'changed_fields' => $record && !($c instanceof \App\Models\AiMonitoringContext) ? json_decode($event->changed_fields, true) : []];
         }
+        if ($ai && $rows->count() <= $limit) $after = $watermark;
         $response = $this->envelope($data, Crypt::encryptString(json_encode(['binding' => $binding, 'after' => $after])));
         $response['has_more'] = $rows->count() > $limit;
         return response()->json($response);

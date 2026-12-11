@@ -23,6 +23,12 @@ class MonitoringAccess
 
     public function context(Request $request): array
     {
+        if ($request->routeIs('monitoring.ai.data.*')) return app(AiMonitoringAccess::class)->browserContext($request);
+        if ($request->routeIs('monitoring.ai.mcp')) {
+            $c = $request->attributes->get('ai_monitoring_context');
+            abort_unless($c instanceof \App\Models\AiMonitoringContext, 401);
+            return [$c, $c->created_by];
+        }
         // Separate browser-only authentication; the Bearer API path remains unchanged.
         if ($request->routeIs('monitoring.dotta.data.*')) {
             return app(MonitoringDottaAccess::class)->context($request);
@@ -60,9 +66,14 @@ class MonitoringAccess
         }));
     }
 
+    public static function referenceUser(ApiConnection $connection): ?string
+    {
+        return $connection instanceof \App\Models\AiMonitoringContext ? $connection->created_by : DB::table('users')->where('email', self::EMAIL)->value('id');
+    }
+
     public function modules(Request $request, ApiConnection $connection): array
     {
-        $user = DB::table('users')->where('email', self::EMAIL)->value('id');
+        $user = self::referenceUser($connection);
         $allowed = $user ? self::allowedModules($connection, $user) : [];
         $request->validate(['modules' => 'sometimes|string|max:1000']);
         if (!$request->filled('modules')) return $allowed;

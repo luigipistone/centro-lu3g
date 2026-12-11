@@ -1,0 +1,159 @@
+# Centro AI Monitoring — pre-deploy
+
+**Stato:** implementazione locale, da approvare prima della pubblicazione.
+Nessuna modifica o migrazione in produzione, nessun invio email.
+
+## Collegare un agente (dopo il deploy)
+
+1. Accedere al Centro con il proprio account attivo. Da **Profilo → Sicurezza →
+   Centro AI Monitoring**, oppure `/monitoring/ai`, aprire la gestione.
+2. Assegnare un nome univocamente riconoscibile, una scadenza (massimo un anno),
+   i moduli di lettura, i clienti/progetti specifici o l'opzione esplicita
+   "tutti consentiti". Se nessun ambito è indicato, non vengono concessi
+   clienti o progetti. Gli ambiti sono sempre intersecati con i permessi e
+   le appartenenze effettive del proprietario. I metadati degli altri utenti
+   non sono concessi per default; solo un superadmin può esplicitamente
+   autorizzare il team nei moduli che già lo prevedono.
+3. Impostare una password agente di 20–72 byte, diversa da quella del Centro,
+   e confermare la password Centro. Non condividerla in chat, URL, email o log.
+4. **Browser:** aprire il link privato della connessione
+   `/monitoring/ai/agents/{uuid}`; autenticarsi con la password dedicata.
+   Il portale non crea una sessione utente Centro. Cookie distinto Secure,
+   HttpOnly, SameSite Strict, path per agente, inattività 30 min e massimo 8h.
+   Snapshot, eventi, health e dettagli usano i filtri/paginazione Monitoring.
+   WebMCP è disponibile solo se il browser espone l'API compatibile.
+5. **MCP:** nel client compatibile inserire
+   `https://centro.lu3g.com/monitoring/ai/mcp` come server remoto Streamable HTTP
+   con OAuth. Il client deve supportare discovery, registrazione dinamica pubblica
+   (RFC 7591), authorization code + PKCE S256, refresh token e redirect URI
+   registrato esattamente. Scegliere una connessione propria nella schermata
+   di consenso autenticata del Centro; controllare nome client, indirizzo di
+   ritorno, ambiti e scadenza. Il client deve custodire i token nella propria
+   memoria/archivio sicuro. Non deve ricevere password Centro o password agente.
+   Non usare connessioni che richiedono di incollare il Bearer in un URL.
+6. Per cambiare nome/ambiti/scadenza o password, aprire la connessione nella
+   gestione; il salvataggio invalida i grant precedenti. Revoca definitiva
+   elimina i grant e blocca browser e MCP. Una modifica dei permessi/ruolo
+   o disattivazione dell'utente blocca le richieste successive; per riabilitare
+   una sessione non basta riutilizzare il vecchio token: nuovo consenso/login.
+
+La connessione Dotta attuale **rimane separata e funzionante** su
+`/monitoring/dotta` e `/monitoring/dotta/setup`, senza migrazione automatica
+delle credenziali o della cronologia. Le API Bearer Monitoring precedenti
+restano identiche. Le nuove connessioni non creano token Sanctum, non utilizzano
+un utente Centro impersonato e non possono autenticare API ordinarie.
+
+## MCP e OAuth
+
+- Trasporto stateless Streamable HTTP, POST JSON-RPC, risposte JSON,
+  GET/DELETE 405 (nessuno stream SSE persistente), versioni negoziate
+  2025-03-26, 2025-06-18, 2025-11-25.
+- Tool: `centro_monitoring_snapshot`, `centro_monitoring_events`,
+  `centro_monitoring_health`, `centro_monitoring_item`. Annotazioni read-only,
+  nessuno strumento di modifica o generico.
+- Discovery RFC 9728: `/.well-known/oauth-protected-resource/monitoring/ai/mcp`.
+  Discovery authorization server RFC 8414:
+  `/.well-known/oauth-authorization-server/monitoring/ai/oauth`.
+- Scope minimo `monitoring:read`: consenso alla connessione scelta; scope
+  specifici `monitoring:{modulo}:read` restringono ulteriormente il grant.
+  Resource binding al solo endpoint MCP; redirect URI HTTPS (HTTP loopback
+  consentito per client locali); PKCE obbligatorio; codice monouso 5 minuti;
+  access token 10 minuti (mai oltre scadenza connessione); refresh ruotato,
+  monouso, durata famiglia massima 30 giorni o scadenza connessione, senza
+  ampliamento di scope. Replay di un refresh consumato invalida la famiglia.
+  Token/revoke via POST, segreti memorizzati come hash; niente segreti nei log.
+- Metadati accessi: ID connessione, canale, operazione fissa, esito HTTP,
+  timestamp; l'ultimo accesso è visualizzato nella gestione. Nessun payload,
+  query, record, token, codice, password o indirizzo IP nei nuovi log.
+- TLS obbligatorio in produzione, limitazione richieste, CSRF su form proprietario
+  e browser, nessuna sessione Centro elaborata sui flussi macchina, risposta
+  di dati no-store. Non è una certificazione formale OAuth/MCP.
+
+### Compatibilità verificata
+
+SDK Python MCP ufficiale **1.29.0**, usando un server HTTP locale e un DB
+sintetico: discovery, DCR, PKCE, consenso tramite login proprietario,
+initialize (2025-11-25), list tools, chiamata dei quattro tool e rinnovo automatico
+dopo scadenza simulata del token accesso. Test riproducibile in
+`tests/Support/ai-monitoring-sdk-smoke.py` (esclusivamente loopback e database
+di test in /tmp/centro-ai-sdk). Nessuna verifica con client commerciali:
+ChatGPT, Claude o altri potrebbero richiedere capacità, modalità OAuth,
+registrazione preconfigurata o politiche di accesso diverse. Non promettere
+compatibilità fino a una prova effettiva con ciascun client.
+
+## Acquisizione e limiti
+
+Il comando esistente `monitoring:capture` continua a servire Dotta.
+Per i nuovi agenti c'è **una sola acquisizione per proprietario** sulla
+unione di moduli e ambiti autorizzati (non una per agente).
+Riusa paginazione e hash delle proiezioni di Monitoring; snapshot e dettagli
+sono letti live dai medesimi query builder. Le letture degli eventi filtrano
+nuovamente la visibilità effettiva per ogni agente. ID cursori criptati e
+vincolati a connessione/scope/generazione; non riutilizzabili tra agenti.
+La paginazione degli eventi filtra gli ID autorizzati prima di calcolare has_more;
+gli ID evento sono pseudonimi stabili per agente, non sequenziali condivisi.
+Le righe rimosse che non possono essere ricontrollate in ambito vengono
+omesse dal nuovo feed (nessuna prova di visibilità corrente); `changed_fields`
+è vuoto per i nuovi agenti per non rivelare metadati fuori ambito da una
+proiezione condivisa. Un cambio dell'unione o della visibilità del proprietario
+richiede nuova baseline e invalida i cursori precedenti; non si ricostruisce
+lo storico mancante. Il feed legacy Dotta non cambia. L'acquisizione mantiene
+il budget esistente; i proprietari vengono ordinati per tentativo meno recente.
+Carico e latenza in presenza di molti proprietari vanno misurati sull'hosting
+reale (non garantire il completamento di tutti entro cinque minuti).
+
+Non sono acquisiti dati aggiuntivi esterni. ADV/Ads e campi riservati esclusi
+come prima. Non viene creato un mailer, né sono programmate email per agenti;
+in produzione mantenere `MONITORING_EMAIL_ENABLED=false` e capture attiva a 5m.
+
+## Diff, database e deploy
+
+Nuove tabelle, senza modifiche alle tabelle operative:
+- `ai_monitoring_owners`: una chiave acquisizione separata per proprietario.
+- `ai_monitoring_connections`: nome, owner, scope/policy, hash password,
+  versione, scadenza, revoca, ultimo accesso.
+- `ai_monitoring_oauth_clients`: client pubblici e URI registrati.
+- `ai_monitoring_grants`: digest dei grant, scadenza, famiglia e contesto minimo.
+- `ai_monitoring_access_logs`: metadati accessi senza segreti.
+
+La migrazione nuova `2026_12_11_000300_create_ai_monitoring_tables` si aggiunge
+alle due Monitoring già esistenti. Riutilizza le tabelle Monitoring di
+acquisizione con nuove chiavi proprietario; nessuna modifica schema esistente.
+Il diff dei file esistenti è limitato a MonitoringAccess, MonitoringRecords,
+MonitoringCapture, CaptureMonitoring, MonitoringController, routing, template
+Dotta riutilizzato, link nel profilo. Nessuna modifica alle API ordinarie,
+mailer, permessi/ruoli, scheduler o asset compilati versionati.
+
+Prima di pubblicare: approvazione esplicita, backup verificato, preflight
+migrazioni (solo la nuova, eccezioni storiche Orchestrator già note), verifica
+TLS e URL canonico OAuth sul Plesk, completamento del deploy ordinario, verifica
+login proprietario e portal guest, prova distinta di un collegamento MCP
+HTTPS autorizzato senza inviare dati a clienti non approvati; misura del carico.
+Il rollback deve ripristinare i sorgenti precedenti e, solo se autorizzato,
+rimuovere la nuova migrazione: il suo down elimina esclusivamente righe
+Monitoring con capture_id presenti nella nuova mappa e poi le cinque tabelle.
+Non toccare le chiavi Dotta, gli eventi legacy o le tabelle operative.
+Definire prima della messa in esercizio una politica di retention per i
+nuovi log/grant; nessuna cancellazione automatica di storico implementata.
+
+
+## Esiti delle verifiche pre-deploy
+
+- Suite SQLite completa: 434 test; test mirati comprendono isolamento tra
+  proprietari, sessioni indipendenti, scope e filtri, 103 record in due
+  pagine, rifiuto del cursore altrui, eventi fuori ambito esclusi anche dal
+  calcolo di has_more, revoca, sospensione, scadenza, PKCE errato, scope OAuth
+  non ampliabili, rinnovo e replay. Suite Dotta e Monitoring legacy incluse.
+- Build frontend: riuscita; nessun artefatto compilato versionato.
+- MySQL 8.4 isolato: installazione delle due migrazioni Monitoring e della
+  nuova migrazione AI verificata; rollback selettivo della nuova migrazione
+  verificato conservando la riga Monitoring legacy.
+- La suite MySQL da database completamente vuoto è bloccata da una migrazione
+  storica estranea, `2026_06_19_000500_create_push_subscriptions_table`:
+  MySQL 8.4 rifiuta l'indice univoco su colonna TEXT endpoint (errore 1170).
+  Nessuna correzione alla migrazione ordinaria: il test MySQL completo va
+  ripetuto in staging con schema già migrato compatibile con MariaDB di
+  produzione. Il test isolato della nuova migrazione non equivale alla suite.
+- SDK MCP 1.29.0: prova di interoperabilità su HTTP loopback riuscita, inclusa
+  rotazione del token. Prova HTTPS e client proprietari rimangono da validare
+  su ambiente autorizzato, non in questa fase locale.

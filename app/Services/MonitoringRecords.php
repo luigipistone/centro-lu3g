@@ -13,7 +13,7 @@ class MonitoringRecords
     public function query(ApiConnection $connection, string $module)
     {
         abort_unless(in_array($module, MonitoringAccess::MODULES, true), 404);
-        $user = DB::table('users')->where('email', MonitoringAccess::EMAIL)->value('id');
+        $user = MonitoringAccess::referenceUser($connection);
         $role = $user ? MonitoringAccess::role($user) : null;
         abort_unless($role && app(RolePermissionService::class)->allows($role, MonitoringAccess::PERMISSIONS[$module]), 403);
         $memberProjects = $this->access->constrain(DB::table('project_followers')->where('user_id', $user), $connection, 'projects', 'project_id')->select('project_id');
@@ -61,11 +61,11 @@ class MonitoringRecords
         if ($module === 'services') return DB::table('services')->whereNotIn(DB::raw('UPPER(name)'), ['ADV', 'ADS', 'ADVERTISING', 'GOOGLE ADS', 'META ADS'])->whereIn('id', DB::table('client_services')->whereIn('client_id', $clients)->select('service_id'))->select('id', 'name', 'active', 'updated_at');
         if ($module === 'comments') return $this->access->constrain(DB::table('task_comments')->when($role !== 'superadmin', fn ($q) => $q->where('user_id', $user))->whereIn('task_id', $tasks->select('id')), $connection, 'users', 'user_id')->select('id', 'task_id', 'user_id', 'created_at', 'updated_at');
         if ($module === 'notifications') {
-            $userId = DB::table('users')->where('email', MonitoringAccess::EMAIL)->value('id');
+            $userId = MonitoringAccess::referenceUser($connection);
             return $this->access->constrain(DB::table('notifications')->where('user_id', $userId)->whereIn('task_id', $tasks->select('id')), $connection, 'users', 'user_id')->select('id', 'task_id', 'user_id', 'type', 'read', 'created_at', 'updated_at');
         }
         if ($module === 'requests') {
-            $userId = DB::table('users')->where('email', MonitoringAccess::EMAIL)->value('id');
+            $userId = MonitoringAccess::referenceUser($connection);
             $q = DB::table('mail_requests')->whereIn('connection_id', DB::table('gmail_connections')->where('user_id', $userId)->select('id'))->whereIn('suggested_client_id', $clients)->whereIn('suggested_project_id', $projects->select('id'))->where(fn ($q) => $q->whereNull('task_id')->orWhereIn('task_id', $tasks->select('id')));
             if (!app(RolePermissionService::class)->allows($role, 'tasks.view')) $q->whereNull('task_id');
             return $q->select('id', 'subject', 'status', 'suggested_client_id as client_id', 'suggested_project_id as project_id', 'task_id', 'thread_id', 'has_updates', 'created_at', 'updated_at');

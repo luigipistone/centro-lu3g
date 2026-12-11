@@ -1,0 +1,214 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use App\Services\AiMonitoringAccess;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+class AiMonitoringTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const PASSWORD = 'synthetic private agent password';
+
+    private const OWNER_PASSWORD = 'synthetic owner password';
+
+    private function user(string $role = 'editor'): User
+    {
+        $u = User::factory()->create(['password' => Hash::make(self::OWNER_PASSWORD)]);
+        DB::table('user_roles')->insert(['id' => (string) Str::uuid(), 'user_id' => $u->id, 'role' => $role]);
+
+        return $u;
+    }
+
+    private function fixture(): array
+    {
+        $a = $this->user();
+        $b = $this->user();
+        DB::table('role_permissions')->where('role', 'editor')->whereIn('permission', ['clients.view', 'projects.view', 'tasks.view'])->update(['allowed' => true]);
+        $clients = [];
+        $projects = [];
+        foreach ([$a, $b] as $owner) {
+            $clients[] = $cid = (string) Str::uuid();
+            $projects[] = $pid = (string) Str::uuid();
+            DB::table('clients')->insert(['id' => $cid, 'name' => 'Client '.$cid, 'notes' => 'PRIVATE_BODY']);
+            DB::table('projects')->insert(['id' => $pid, 'client_id' => $cid, 'name' => 'Project '.$pid]);
+            DB::table('project_followers')->insert(['id' => (string) Str::uuid(), 'project_id' => $pid, 'user_id' => $owner->id]);
+        }
+
+        return [$a, $b, $clients, $projects];
+    }
+
+    private function data(string $name = 'Agent', array $modules = ['clients', 'projects']): array
+    {
+        return ['name' => $name, 'modules' => $modules, 'clients_all' => true, 'projects_all' => true, 'expires_at' => now()->addMonth()->toDateString(), 'password' => self::PASSWORD, 'password_confirmation' => self::PASSWORD, 'current_password' => self::OWNER_PASSWORD];
+    }
+
+    private function create(User $u, string $name = 'Agent', array $modules = ['clients', 'projects']): string
+    {
+        $this->actingAs($u)->post('/monitoring/ai/connections', $this->data($name, $modules))->assertRedirect(route('monitoring.ai.manage'));
+
+        return DB::table('ai_monitoring_connections')->where('owner_id', $u->id)->where('name', $name)->value('id');
+    }
+
+    private function guest(): void
+    {
+        auth()->forgetGuards();
+        $this->app['session']->flush();
+    }
+
+    private function browser(string $id): string
+    {
+        $this->guest();
+        $response = $this->post("/monitoring/ai/agents/$id/login", ['password' => self::PASSWORD])->assertRedirect(route('monitoring.ai.portal', $id));
+        $cookie = $response->getCookie(AiMonitoringAccess::COOKIE);
+        $this->assertTrue($cookie->isHttpOnly());
+        $this->assertTrue($cookie->isSecure());
+        $this->assertSame('strict', $cookie->getSameSite());
+
+        return $cookie->getValue();
+    }
+
+    public function test_owner_management_browser_isolation_and_shared_capture(): void
+    {
+        [$a,$b,$clients,$projects] = $this->fixture();
+        $one = $this->create($a, 'One');
+        $two = $this->create($a, 'Two');
+        $other = $this->create($b, 'Other');
+        $this->actingAs($a)->get('/monitoring/ai')->assertOk()->assertSee('One')->assertDontSee('Other');
+        $this->post("/monitoring/ai/connections/$other/revoke")->assertNotFound();
+        $bad = $this->data();
+        $bad['clients'] = [$clients[1]];
+        $bad['clients_all'] = false;
+        $this->post('/monitoring/ai/connections', $bad)->assertForbidden();
+        $this->artisan('monitoring:capture')->assertSuccessful();
+        $this->assertDatabaseCount('ai_monitoring_owners', 2);
+        $this->assertDatabaseCount('monitoring_capture_states', 2);
+        $cookie = $this->browser($one);
+        $this->withCredentials()->withCookie(AiMonitoringAccess::COOKIE, $cookie);
+        $this->getJson("/monitoring/ai/agents/$one/data/snapshot?modules=clients")->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.entity_id', $clients[0])->assertDontSee('PRIVATE_BODY');
+        $this->getJson("/monitoring/ai/agents/$two/data/snapshot")->assertUnauthorized();
+        $this->getJson("/monitoring/ai/agents/$one/data/items/clients/".$clients[1])->assertNotFound();
+        $this->getJson('/api/v1/clients')->assertUnauthorized();
+        $this->get('/dashboard')->assertRedirect(route('login'));
+        $snapshot = $this->getJson("/monitoring/ai/agents/$one/data/snapshot?modules=clients")->assertOk();
+        DB::table('clients')->where('id', $clients[0])->update(['name' => 'Updated']);
+        $this->artisan('monitoring:capture')->assertSuccessful();
+        $this->getJson("/monitoring/ai/agents/$one/data/events?modules=clients&cursor=".urlencode($snapshot->json('events_cursor')))->assertOk()->assertJsonCount(1, 'data');
+        DB::table('role_permissions')->where('role', 'editor')->where('permission', 'clients.view')->update(['allowed' => false]);
+        $this->getJson("/monitoring/ai/agents/$one/data/snapshot")->assertUnauthorized();
+    }
+
+    private function rpc(string $token, string $method, array $params = [], int $id = 1)
+    {
+        return $this->withToken($token)->postJson('/monitoring/ai/mcp', ['jsonrpc' => '2.0', 'id' => $id, 'method' => $method, 'params' => $params]);
+    }
+
+    public function test_oauth_pkce_scope_rotation_replay_and_revocation(): void
+    {
+        [$a,$b,$clients] = $this->fixture();
+        $one = $this->create($a, 'OAuth Agent');
+        $this->getJson('/.well-known/oauth-protected-resource/monitoring/ai/mcp')->assertOk()->assertJsonPath('resource', route('monitoring.ai.mcp'));
+        $this->getJson('/.well-known/oauth-authorization-server/monitoring/ai/oauth')->assertOk()->assertJsonPath('code_challenge_methods_supported.0', 'S256');
+        $this->postJson('/monitoring/ai/mcp', ['jsonrpc' => '2.0', 'method' => 'initialize', 'id' => 1])->assertUnauthorized()->assertHeader('WWW-Authenticate');
+        $redirect = 'http://127.0.0.1:8765/callback';
+        $client = $this->postJson('/monitoring/ai/oauth/register', ['client_name' => 'SDK test', 'redirect_uris' => [$redirect], 'token_endpoint_auth_method' => 'none'])->assertCreated()->json('client_id');
+        $verifier = str_repeat('x', 64);
+        $params = ['client_id' => $client, 'redirect_uri' => $redirect, 'response_type' => 'code', 'code_challenge' => rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '='), 'code_challenge_method' => 'S256', 'state' => 'synthetic-state', 'scope' => 'monitoring:read monitoring:clients:read', 'resource' => route('monitoring.ai.mcp')];
+        $this->actingAs($b)->post('/monitoring/ai/oauth/authorize', $params + ['connection_id' => $one, 'decision' => 'allow'])->assertForbidden();
+        $this->actingAs($a)->get('/monitoring/ai/oauth/authorize?'.http_build_query($params))->assertOk()->assertSee('OAuth Agent');
+        $response = $this->post('/monitoring/ai/oauth/authorize', $params + ['connection_id' => $one, 'decision' => 'allow'])->assertRedirect();
+        parse_str(parse_url($response->headers->get('Location'), PHP_URL_QUERY), $callback);
+        $this->assertSame('synthetic-state', $callback['state']);
+        $exchange = ['client_id' => $client, 'grant_type' => 'authorization_code', 'code' => $callback['code'], 'redirect_uri' => $redirect, 'code_verifier' => $verifier, 'resource' => route('monitoring.ai.mcp')];
+        $this->postJson('/monitoring/ai/oauth/token', array_replace($exchange, ['code_verifier' => str_repeat('z', 64)]))->assertStatus(400);
+        $token = $this->postJson('/monitoring/ai/oauth/token', $exchange)->assertOk()->assertJsonPath('expires_in', 600)->json();
+        $this->postJson('/monitoring/ai/oauth/token', $exchange)->assertStatus(400);
+        $this->rpc($token['access_token'], 'initialize', ['protocolVersion' => '2025-11-25'])->assertOk()->assertJsonPath('result.protocolVersion', '2025-11-25');
+        $this->rpc($token['access_token'], 'tools/list')->assertOk()->assertJsonCount(4, 'result.tools');
+        $snapshot = $this->rpc($token['access_token'], 'tools/call', ['name' => 'centro_monitoring_snapshot', 'arguments' => ['modules' => 'clients']])->assertOk()->json('result.content.0.text');
+        $this->assertSame($clients[0], json_decode($snapshot, true)['data'][0]['entity_id']);
+        $this->rpc($token['access_token'], 'tools/call', ['name' => 'centro_monitoring_snapshot', 'arguments' => ['modules' => 'projects']])->assertOk()->assertJsonPath('result.isError', true);
+        $this->rpc($token['access_token'], 'tools/call', ['name' => 'write_task', 'arguments' => []])->assertOk()->assertJsonPath('error.code', -32602);
+        $this->travel(11)->minutes();
+        $this->rpc($token['access_token'], 'tools/list')->assertUnauthorized();
+        $refresh = ['client_id' => $client, 'grant_type' => 'refresh_token', 'refresh_token' => $token['refresh_token'], 'resource' => route('monitoring.ai.mcp')];
+        $this->postJson('/monitoring/ai/oauth/token', $refresh + ['scope' => 'monitoring:read monitoring:projects:read'])->assertStatus(400);
+        $new = $this->postJson('/monitoring/ai/oauth/token', $refresh)->assertOk()->json();
+        $this->rpc($new['access_token'], 'tools/list')->assertOk();
+        $this->postJson('/monitoring/ai/oauth/token', $refresh)->assertStatus(400);
+        $this->rpc($new['access_token'], 'tools/list')->assertUnauthorized();
+        $this->assertDatabaseCount('personal_access_tokens', 0);
+        $this->assertStringNotContainsString($token['access_token'], json_encode(DB::table('ai_monitoring_access_logs')->get()));
+    }
+
+    public function test_agent_scope_and_owner_disable_revoke_all_grants(): void
+    {
+        [$a,$b,$clients] = $this->fixture();
+        $one = $this->create($a, 'One');
+        $other = $this->create($b, 'Other');
+        $access = app(AiMonitoringAccess::class);
+        $oneContext = $access->effective($access->connection($one));
+        $otherContext = $access->effective($access->connection($other));
+        $oneToken = $access->issue($oneContext, 'access', 10, null, null, ['scopes' => $oneContext->scopes, 'resource' => route('monitoring.ai.mcp')]);
+        $otherToken = $access->issue($otherContext, 'access', 10, null, null, ['scopes' => $otherContext->scopes, 'resource' => route('monitoring.ai.mcp')]);
+        $this->assertNotNull($access->grantContext($access->grant($oneToken, 'access')));
+        DB::table('users')->where('id', $a->id)->update(['account_status' => 'suspended']);
+        $this->rpc($oneToken, 'tools/list')->assertUnauthorized();
+        $this->rpc($otherToken, 'tools/list')->assertOk();
+        DB::table('users')->where('id', $a->id)->update(['account_status' => 'active']);
+        $this->rpc($oneToken, 'tools/list')->assertUnauthorized();
+        $cookie = $this->browser($other);
+        $this->withCredentials()->withCookie(AiMonitoringAccess::COOKIE, $cookie);
+        $this->travel(31)->minutes();
+        $this->getJson("/monitoring/ai/agents/$other/data/health")->assertUnauthorized();
+        $new = $access->issue($otherContext, 'access', 10, null, null, ['scopes' => $otherContext->scopes, 'resource' => route('monitoring.ai.mcp')]);
+        $this->actingAs($b)->post("/monitoring/ai/connections/$other/revoke")->assertRedirect(route('monitoring.ai.manage'));
+        $this->rpc($new, 'tools/list')->assertUnauthorized();
+        $this->assertDatabaseMissing('ai_monitoring_grants', ['connection_id' => $other]);
+    }
+
+    public function test_explicit_scope_paginates_without_cross_agent_cursor_reuse(): void
+    {
+        $a = $this->user('superadmin');
+        $ids = [];
+        for ($i = 0; $i < 103; $i++) {
+            $ids[] = $id = (string) Str::uuid();
+            DB::table('clients')->insert(['id' => $id, 'name' => 'Scoped '.$i]);
+        }
+        $hidden = (string) Str::uuid();
+        DB::table('clients')->insert(['id' => $hidden, 'name' => 'OUTSIDE']);
+        $data = $this->data('Scoped', ['clients']);
+        $data['clients_all'] = false;
+        $data['clients'] = $ids;
+        $this->actingAs($a)->post('/monitoring/ai/connections', $data)->assertRedirect(route('monitoring.ai.manage'));
+        $one = DB::table('ai_monitoring_connections')->where('name', 'Scoped')->value('id');
+        $data['name'] = 'Second';
+        $this->post('/monitoring/ai/connections', $data)->assertRedirect(route('monitoring.ai.manage'));
+        $two = DB::table('ai_monitoring_connections')->where('name', 'Second')->value('id');
+        $data['name']='Hidden scope';
+        $data['clients']=[$hidden];
+        $this->post('/monitoring/ai/connections',$data)->assertRedirect(route('monitoring.ai.manage'));
+        $this->artisan('monitoring:capture')->assertSuccessful();
+        $this->assertDatabaseCount('monitoring_capture_states', 1);
+        $this->assertDatabaseCount('monitoring_records', 104);
+        $cookie = $this->browser($one);
+        $this->withCredentials()->withCookie(AiMonitoringAccess::COOKIE, $cookie);
+        $first = $this->getJson("/monitoring/ai/agents/$one/data/snapshot?modules=clients&limit=100")->assertOk()->assertJsonCount(100, 'data')->assertJsonPath('has_more',true)->assertDontSee('OUTSIDE');
+        $query = '?modules=clients&limit=100&cursor='.urlencode($first->json('next_cursor'));
+        $this->getJson("/monitoring/ai/agents/$one/data/snapshot".$query)->assertOk()->assertJsonCount(3,'data')->assertJsonPath('has_more',false);
+        DB::table('clients')->where('id',$hidden)->update(['name'=>'OUTSIDE UPDATED']);
+        DB::table('clients')->where('id',$ids[0])->update(['name'=>'Visible update']);
+        $this->artisan('monitoring:capture')->assertSuccessful();
+        $this->getJson("/monitoring/ai/agents/$one/data/events?modules=clients&limit=1&cursor=".urlencode($first->json('events_cursor')))
+            ->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.entity_id',$ids[0])->assertJsonPath('has_more',false)->assertDontSee('OUTSIDE');
+        $cookie2 = $this->browser($two);
+        $this->withCredentials()->withCookie(AiMonitoringAccess::COOKIE,$cookie2);
+        $this->getJson("/monitoring/ai/agents/$two/data/snapshot".$query)->assertStatus(410);
+    }
+}

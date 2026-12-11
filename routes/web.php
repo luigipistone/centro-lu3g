@@ -20,6 +20,39 @@ Route::get('/developers/openapi.json', [\App\Http\Controllers\DeveloperPortalCon
 Route::get('/developers/monitoring-openapi.json', [\App\Http\Controllers\MonitoringController::class, 'openapi'])->name('developers.monitoring.openapi');
 Route::get('/developers/{page?}', [\App\Http\Controllers\DeveloperPortalController::class, 'show'])->name('developers.show');
 
+// Centro AI Monitoring uses separate identities and grants; no operational middleware.
+Route::withoutMiddleware([
+    \App\Http\Middleware\AuditUserActions::class,
+    \App\Http\Middleware\EnsureActiveAccount::class,
+    \App\Http\Middleware\EnforceRolePermissions::class,
+    \App\Http\Middleware\EnforceSectionAvailability::class,
+    \App\Http\Middleware\HandleInertiaRequests::class,
+])->group(function () {
+    Route::prefix('monitoring/ai')->name('monitoring.ai.')->group(function () {
+        Route::controller(\App\Http\Controllers\AiMonitoringController::class)->group(function () {
+            Route::get('/', 'manage')->middleware('auth')->name('manage');
+            Route::post('/connections', 'save')->middleware(['auth','throttle:10,1'])->name('create');
+            Route::post('/connections/{connection}', 'save')->whereUuid('connection')->middleware(['auth','throttle:10,1'])->name('update');
+            Route::post('/connections/{connection}/revoke', 'revoke')->whereUuid('connection')->middleware('auth')->name('revoke');
+            Route::get('/agents/{connection}', 'portal')->whereUuid('connection')->name('portal');
+            Route::post('/agents/{connection}/login', 'login')->whereUuid('connection')->middleware('throttle:5,1')->name('login');
+            Route::post('/agents/{connection}/logout', 'logout')->whereUuid('connection')->name('logout');
+            Route::get('/agents/{connection}/data/{endpoint}', 'data')->whereUuid('connection')->where('endpoint','snapshot|events|health')->middleware('throttle:120,1')->name('data.list');
+            Route::get('/agents/{connection}/data/{endpoint}/{type}/{id}', 'data')->whereUuid('connection')->whereUuid('id')->where('endpoint','items')->where('type','[a-z_]+')->middleware('throttle:120,1')->name('data.item');
+        });
+        Route::match(['GET','POST','DELETE'],'/mcp',[\App\Http\Controllers\AiMonitoringMcpController::class,'handle'])->withoutMiddleware([\Illuminate\Foundation\Http\Middleware\PreventRequestForgery::class, \Illuminate\Session\Middleware\StartSession::class, \Illuminate\View\Middleware\ShareErrorsFromSession::class, \Illuminate\Cookie\Middleware\EncryptCookies::class, \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class])->middleware('throttle:120,1')->name('mcp');
+        Route::prefix('oauth')->name('oauth.')->controller(\App\Http\Controllers\AiMonitoringOAuthController::class)->group(function () {
+            Route::get('/', 'metadata')->name('issuer');
+            Route::match(['GET','POST'],'/authorize','authorize')->middleware(['auth','throttle:30,1'])->name('authorize');
+            Route::post('/register','register')->withoutMiddleware([\Illuminate\Foundation\Http\Middleware\PreventRequestForgery::class, \Illuminate\Session\Middleware\StartSession::class, \Illuminate\View\Middleware\ShareErrorsFromSession::class, \Illuminate\Cookie\Middleware\EncryptCookies::class, \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class])->middleware('throttle:10,1')->name('register');
+            Route::post('/token','token')->withoutMiddleware([\Illuminate\Foundation\Http\Middleware\PreventRequestForgery::class, \Illuminate\Session\Middleware\StartSession::class, \Illuminate\View\Middleware\ShareErrorsFromSession::class, \Illuminate\Cookie\Middleware\EncryptCookies::class, \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class])->middleware('throttle:60,1')->name('token');
+            Route::post('/revoke','revoke')->withoutMiddleware([\Illuminate\Foundation\Http\Middleware\PreventRequestForgery::class, \Illuminate\Session\Middleware\StartSession::class, \Illuminate\View\Middleware\ShareErrorsFromSession::class, \Illuminate\Cookie\Middleware\EncryptCookies::class, \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class])->middleware('throttle:30,1')->name('revoke');
+        });
+    });
+    Route::get('/.well-known/oauth-protected-resource/monitoring/ai/mcp',[\App\Http\Controllers\AiMonitoringOAuthController::class,'resource'])->name('monitoring.ai.oauth.resource');
+    Route::get('/.well-known/oauth-authorization-server/monitoring/ai/oauth',[\App\Http\Controllers\AiMonitoringOAuthController::class,'metadata']);
+});
+
 // Dedicated read-only browser access. No Centro authentication is created.
 Route::prefix('monitoring/dotta')->name('monitoring.dotta.')->withoutMiddleware([
     \App\Http\Middleware\AuditUserActions::class,

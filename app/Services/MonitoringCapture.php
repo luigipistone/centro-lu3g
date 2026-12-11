@@ -11,6 +11,7 @@ class MonitoringCapture
 
     public static function fingerprint(ApiConnection $c, string $user): string
     {
+        if ($c instanceof \App\Models\AiMonitoringContext) return hash('sha256', json_encode([$c->id,$c->scopes,$c->access_policy,app(AiMonitoringAccess::class)->permissionFingerprint($user)]));
         return hash('sha256', json_encode([$c->id, $c->access_policy, $c->scopes, $user, MonitoringAccess::role($user), MonitoringAccess::allowedModules($c, $user)]));
     }
 
@@ -19,8 +20,9 @@ class MonitoringCapture
     {
         $started = microtime(true);
         DB::transaction(function () use ($c, $user, $started) {
-            $c = ApiConnection::whereKey($c->id)->firstOrFail();
-            if (!app(CommonApiAccess::class)->ownerEnabled($c) || !in_array('monitoring:read', $c->scopes, true) || array_diff($c->scopes, MonitoringAccess::SCOPES)) return;
+            $ai = $c instanceof \App\Models\AiMonitoringContext;
+            $c = $ai ? app(AiMonitoringAccess::class)->shared($user) : ApiConnection::whereKey($c->id)->firstOrFail();
+            if (!$c || (!$ai && !app(CommonApiAccess::class)->ownerEnabled($c)) || !in_array('monitoring:read', $c->scopes, true) || array_diff($c->scopes, MonitoringAccess::SCOPES)) return;
             $fingerprint = self::fingerprint($c, $user);
             $state = DB::table('monitoring_capture_states')->where('connection_id', $c->id)->first();
             $initial = !$state || $state->fingerprint !== $fingerprint;
@@ -57,8 +59,8 @@ class MonitoringCapture
                     (clone $old)->whereIn('entity_id', $removed)->delete();
                 }
             }
-            $current = ApiConnection::findOrFail($c->id);
-            if (!app(CommonApiAccess::class)->ownerEnabled($current) || self::fingerprint($current, $user) !== $fingerprint) throw new \RuntimeException('authorization_changed');
+            $current = $ai ? app(AiMonitoringAccess::class)->shared($user) : ApiConnection::findOrFail($c->id);
+            if (!$current || (!$ai && !app(CommonApiAccess::class)->ownerEnabled($current)) || self::fingerprint($current, $user) !== $fingerprint) throw new \RuntimeException('authorization_changed');
             DB::table('monitoring_capture_states')->updateOrInsert(['connection_id' => $c->id], ['fingerprint' => $fingerprint, 'last_success_at' => now(), 'generation' => $initial ? (string) \Illuminate\Support\Str::uuid() : $state->generation]);
         });
     }

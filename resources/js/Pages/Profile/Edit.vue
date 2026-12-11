@@ -437,6 +437,12 @@ watch(() => absenceForm.type, () => {
                 </section>
 
                 <div v-if="profileTab === 'security'" class="surface p-4 sm:p-8">
+                    <h2 class="text-lg font-semibold">Centro AI Monitoring</h2>
+                    <p class="mt-1 text-sm text-gray-600">Gestisci gli accessi in sola lettura dei tuoi agenti AI.</p>
+                    <a :href="route('monitoring.ai.manage')" class="btn btn-outline mt-3">Gestisci connessioni AI</a>
+                </div>
+
+                <div v-if="profileTab === 'security'" class="surface p-4 sm:p-8">
                     <UpdatePasswordForm class="max-w-xl" />
                 </div>
 

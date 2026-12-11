@@ -1,10 +1,17 @@
+@php
+    $aiConnection = $aiConnection ?? null;
+    $portalTitle = $aiConnection ? 'Centro AI Monitoring' : 'Centro · Dotta';
+    $portalIndex = $aiConnection ? route('monitoring.ai.portal', $aiConnection) : route('monitoring.dotta.index');
+    $portalLogin = $aiConnection ? route('monitoring.ai.login', $aiConnection) : route('monitoring.dotta.login');
+    $portalLogout = $aiConnection ? route('monitoring.ai.logout', $aiConnection) : route('monitoring.dotta.logout');
+@endphp
 <!doctype html>
 <html lang="it">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex,nofollow,noarchive">
-    <title>Centro · Monitoring Dotta</title>
+    <title>{{ $portalTitle }}</title>
     <style>
         :root{color-scheme:light;--ink:#182738;--muted:#64748b;--line:#d9e2ea;--accent:#096c72;--surface:#fff}
         *{box-sizing:border-box}body{margin:0;background:#f0f5f6;color:var(--ink);font:15px/1.5 system-ui,sans-serif}
@@ -24,19 +31,19 @@
     </style>
 </head>
 <body>
-<header><div><strong>Centro · Dotta</strong><small>Monitoraggio operativo riservato</small></div>
+<header><div><strong>{{ $portalTitle }}</strong><small>Monitoraggio operativo riservato</small></div>
 @if($mode === 'dashboard')
-<form method="post" action="{{ route('monitoring.dotta.logout') }}">@csrf<button type="submit">Esci</button></form>
+<form method="post" action="{{ $portalLogout }}">@csrf<button type="submit">Esci</button></form>
 @else <span class="badge">Sola lettura</span> @endif
 </header>
 <main>
 @if($mode === 'login')
 <section class="card narrow">
-<h1>Accesso privato</h1><p>Utilizza esclusivamente la password dedicata a Dotta. Non occorrono credenziali di Centro o token API.</p>
+<h1>Accesso privato</h1><p>Utilizza esclusivamente la password dedicata alla connessione. Non occorrono credenziali di Centro o token API.</p>
 @if(isset($message))<div class="notice error" role="alert">{{ $message }}</div>@endif
-<form method="post" action="{{ route('monitoring.dotta.login') }}" class="stack">
+<form method="post" action="{{ $portalLogin }}" class="stack">
 @csrf
-<label>Password Dotta<input name="password" type="password" required maxlength="72" autocomplete="current-password" autofocus></label>
+<label>Password agente<input name="password" type="password" required maxlength="72" autocomplete="current-password" autofocus></label>
 <button type="submit" class="primary">Accedi al monitoraggio</button>
 </form>
 </section>
@@ -56,7 +63,7 @@
 </section>
 @else
 <section class="card">
-<div class="row"><div><h1>Monitoring Dotta</h1><p>Consulta i dati autorizzati e il registro incrementale. Nessuna operazione di modifica.</p></div><span class="badge">Sola lettura · 5 min</span></div>
+<div class="row"><div><h1>{{ $aiConnection ? "Centro AI Monitoring" : "Monitoring Dotta" }}</h1><p>Consulta i dati autorizzati e il registro incrementale. Nessuna operazione di modifica.</p></div><span class="badge">Sola lettura · 5 min</span></div>
 <nav class="tabs" aria-label="Tipo di consultazione">
 <button type="button" data-kind="snapshot" aria-selected="true">Snapshot</button>
 <button type="button" data-kind="events" aria-selected="false">Eventi</button>
@@ -93,7 +100,7 @@
 @if($mode === 'dashboard')
 <script nonce="{{ $nonce }}">
 'use strict';
-const base = @json(route('monitoring.dotta.index'));
+const base = @json($portalIndex);
 const modules = @json($modules);
 const el = id => document.getElementById(id);
 let kind = 'snapshot', last = null, lastQuery = null, loading = false;
