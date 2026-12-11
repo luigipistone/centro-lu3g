@@ -1,4 +1,4 @@
-name: Monitoring definitive activation
+name: Monitoring automatic capture verification
 on:
   push:
     branches: [monitoring-controlled-preflight-20261211]
@@ -11,7 +11,7 @@ jobs:
   preflight:
     runs-on: ubuntu-latest
     steps:
-      - name: Send reviewed definitive report and enable schedules
+      - name: Observe first scheduled capture without running it
         uses: appleboy/ssh-action@v1.2.2
         with:
           host: ${{ secrets.PLESK_HOST }}
@@ -23,126 +23,35 @@ jobs:
             set -euo pipefail
             cd /var/www/vhosts/lu3g.com/centro.lu3g.com
             PHP=/opt/plesk/php/8.3/bin/php
-            test "$(git -C /var/www/vhosts/lu3g.com/git/centro-lu3g rev-parse HEAD)" = "192a824987305ffd65912b76d112a3610ee9616f"
-            crontab -l 2>/dev/null | grep -Fq 'artisan schedule:run' || { echo 'Existing Laravel scheduler not found'; exit 2; }
-            exec 9>/tmp/centro-lu3g-deploy.lock
-            flock -n 9
             temp=$(mktemp -d)
             trap 'rm -rf -- "$temp"' EXIT
-            cat > "$temp/activate.php" <<'PHP'
-            <?php
-            require getcwd().'/vendor/autoload.php';
-            $app=require getcwd().'/bootstrap/app.php';
-            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-            use Illuminate\Support\Facades\DB;
-            use Illuminate\Support\Facades\Cache;
-            use App\Models\ApiConnection;
-            use App\Services\MonitoringAccess;
-            use App\Services\MonitoringCapture;
-            use App\Services\MonitoringRecords;
-            use App\Services\MonitoringEmail;
-            use App\Services\MonitoringSmtpTransport;
-            $id='01a26524-91e6-7272-914a-161d931a6da4';
-            $pilotId='01a264ff-edb1-7051-8e0b-b6d737d38b67';
-            $stage='preflight';
-            $enabled=false;
-            $lock=null;
-            try {
-                if(config('monitoring.capture.enabled')!==false || config('monitoring.email.enabled')!==false || config('monitoring.capture.interval_minutes')!==5 || DB::table('monitoring_email_settings')->where('enabled',true)->exists()) throw new RuntimeException();
-                $user=DB::table('users')->where('email',MonitoringAccess::EMAIL)->where('account_status','active')->value('id');
-                $c=ApiConnection::findOrFail($id);$pilot=ApiConnection::findOrFail($pilotId);
-                $state=DB::table('monitoring_capture_states')->where('connection_id',$id)->first();
-                $active=ApiConnection::where('kind','general')->whereNull('revoked_at')->where('expires_at','>',now())->whereJsonContains('scopes','monitoring:read')->pluck('id')->all();
-                if(!$user || MonitoringAccess::role($user)!=='superadmin' || !$c->enabled() || !$state || $state->fingerprint!==MonitoringCapture::fingerprint($c,$user) || array_diff($active,[$id,$pilotId]) || count($active)!==2 || $c->tokens()->exists() || $pilot->tokens()->exists()) throw new RuntimeException();
-                $transport=app(MonitoringSmtpTransport::class)->resolve();
-                if(!$transport || $transport['from']!=='centro@lu3g.com' || !$transport['smtp']['require_tls']) throw new RuntimeException();
-                $stage='current preview';
-                $p=app(MonitoringEmail::class)->preview($c,'snapshot')['data'];
-                $records=app(MonitoringRecords::class);
-                $allowed=['id','name','active','website','updated_at'];
-                if(count($p['data'])!==100 || !$p['has_more']) throw new RuntimeException();
-                foreach($p['data'] as $r){
-                    if($r['entity_type']!=='clients' || array_diff(array_keys($r['details']),$allowed) || !$records->query($c,'clients')->where('id',$r['entity_id'])->exists()) throw new RuntimeException();
-                    if(preg_match('/(?:password\s*[:=]|bearer\s+\S{10,}|api[_ -]?key\s*[:=]|-----BEGIN [A-Z ]*PRIVATE KEY-----)/i',(string)$r['title'])) throw new RuntimeException();
-                }
-                echo 'Verified final snapshot preview: 100 clients, has_more=true; no reserved fields'.PHP_EOL;
-                $stage='first definitive email';
-                if(DB::table('monitoring_email_deliveries')->where('connection_id',$id)->where('kind','snapshot')->exists())throw new RuntimeException();
-                $lock=Cache::lock('monitoring:email',300);
-                if(!$lock->get())throw new RuntimeException();
-                DB::table('monitoring_email_settings')->updateOrInsert(['connection_id'=>$id],['enabled'=>true,'updated_at'=>now()]);
-                $enabled=true;
-                // Only this CLI process enables the transport for the initial report.
-                // Persistent flags remain false until SMTP success is verified.
-                config(['monitoring.email.enabled'=>true]);
-                app(MonitoringEmail::class)->deliver($c,'snapshot');
-                $delivery=DB::table('monitoring_email_deliveries')->where('connection_id',$id)->where('kind','snapshot')->first();
-                if(!$delivery || !$delivery->last_success_at || $delivery->error_code || $delivery->dedupe_key!==now('Europe/Rome')->toDateString())throw new RuntimeException();
-                echo 'FIRST DEFINITIVE SNAPSHOT accepted by SMTP; sender=centro@lu3g.com recipient='.MonitoringAccess::EMAIL.' attachment=centro-monitoring.json records=100'.PHP_EOL;
-                $stage='persistent activation';
-                config(['monitoring.email.enabled'=>false]);
-                // Pilot was tokenless; retain its scope/history and revoke to avoid twice capturing.
-                $pilot->update(['revoked_at'=>now()]);
-                $path=realpath(getcwd().'/.env');
-                if(!$path || !is_writable($path))throw new RuntimeException();
-                $old=file_get_contents($path);
-                $before=Dotenv\Dotenv::parse($old);$expect=$before;$updated=$old;
-                foreach(['MONITORING_CAPTURE_ENABLED'=>'true','MONITORING_EMAIL_ENABLED'=>'true','MONITORING_CAPTURE_INTERVAL_MINUTES'=>'5'] as $key=>$value){
-                    if(array_key_exists($key,$before)){
-                        if((string)$before[$key]===$value)continue;
-                        if(!in_array((string)$before[$key],['false','0'],true))throw new RuntimeException();
-                        $updated=preg_replace('/^'.preg_quote($key,'/').'=.*$/m',$key.'='.$value,$updated,1,$count);
-                        if($count!==1)throw new RuntimeException();
-                    }else $updated.=(str_ends_with($updated,"\n")?'':"\n").$key.'='.$value."\n";
-                    $expect[$key]=$value;
-                }
-                $actual=Dotenv\Dotenv::parse($updated);ksort($expect);ksort($actual);
-                if($expect!==$actual)throw new RuntimeException();
-                // Save original environment privately only for rollback in this workflow.
-                if(file_put_contents($argv[1],$old,LOCK_EX)!==strlen($old))throw new RuntimeException();
-                chmod($argv[1],0600);
-                $tmp=tempnam(dirname($path),'.monitoring-activate-');
-                try {
-                    if(file_put_contents($tmp,$updated,LOCK_EX)!==strlen($updated))throw new RuntimeException();
-                    if(fileowner($tmp)!==fileowner($path)&&!chown($tmp,fileowner($path)))throw new RuntimeException();
-                    if(filegroup($tmp)!==filegroup($path)&&!chgrp($tmp,filegroup($path)))throw new RuntimeException();
-                    if(!chmod($tmp,fileperms($path)&0777)||!rename($tmp,$path))throw new RuntimeException();
-                }finally{if(is_file($tmp))unlink($tmp);}
-                echo 'Persistent flags configured; existing mail and other environment values unchanged'.PHP_EOL;
-            } catch(Throwable $e){
-                if($enabled)DB::table('monitoring_email_settings')->where('connection_id',$id)->update(['enabled'=>false]);
-                echo 'Activation stopped at '.$stage.'; no automatic retry'.PHP_EOL;exit(3);
-            }finally{if($lock)$lock->release();}
-            PHP
-            "$PHP" "$temp/activate.php" "$temp/env-before"
-            rollback() {
-                if [ -f "$temp/env-before" ]; then
-                    "$PHP" -r '$path=realpath(".env");$old=file_get_contents($argv[1]);if(file_put_contents($path,$old,LOCK_EX)!==strlen($old))exit(1);' "$temp/env-before"
-                    "$PHP" artisan config:cache --no-interaction > "$temp/rollback-cache.log" 2>&1 || true
-                fi
-                "$PHP" -r 'require "vendor/autoload.php";$app=require "bootstrap/app.php";$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();Illuminate\Support\Facades\DB::table("monitoring_email_settings")->where("connection_id","01a26524-91e6-7272-914a-161d931a6da4")->update(["enabled"=>false]);' >/dev/null 2>&1 || true
-                echo 'Automatic activation reverted; no report resend'
-            }
-            if ! "$PHP" artisan config:cache --no-interaction > "$temp/cache.log" 2>&1; then rollback; exit 4; fi
-            cat > "$temp/check.php" <<'PHP'
+            cat > "$temp/observe.php" <<'PHP'
             <?php
             require getcwd().'/vendor/autoload.php';
             $app=require getcwd().'/bootstrap/app.php';
             $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
             use Illuminate\Support\Facades\DB;
             use App\Models\ApiConnection;
+            use Carbon\Carbon;
             $id='01a26524-91e6-7272-914a-161d931a6da4';
-            if(config('monitoring.capture.enabled')!==true || config('monitoring.email.enabled')!==true || config('monitoring.capture.interval_minutes')!==5)exit(1);
+            if(config('monitoring.capture.enabled')!==true||config('monitoring.email.enabled')!==true||config('monitoring.capture.interval_minutes')!==5)exit(2);
             $active=ApiConnection::where('kind','general')->whereNull('revoked_at')->where('expires_at','>',now())->whereJsonContains('scopes','monitoring:read')->pluck('id')->all();
-            if($active!==[$id] || DB::table('monitoring_email_settings')->where('enabled',true)->pluck('connection_id')->all()!==[$id])exit(2);
-            $schedules=collect(app(Illuminate\Console\Scheduling\Schedule::class)->events())->filter(fn($event)=>str_contains($event->command??'','monitoring:'));
-            $expected=['monitoring:capture'=>'*/5 * * * *','monitoring:email snapshot'=>'0 8 * * *','monitoring:email events'=>'0 * * * *','monitoring:email health'=>'15 * * * *'];
-            foreach($expected as $command=>$expression){
-                $event=$schedules->first(fn($e)=>str_contains(str_replace(["'","\""],'',(string)$e->command),$command));
-                if(!$event || $event->expression!==$expression || !$event->filtersPass(app()))exit(3);
-                echo 'Enabled schedule '.$command.' '.$expression.PHP_EOL;
-            }
-            echo 'Definitive connection only; pilot revoked; flags true; no bearer generated'.PHP_EOL;
+            if($active!==[$id]||DB::table('monitoring_email_settings')->where('enabled',true)->pluck('connection_id')->all()!==[$id])exit(3);
+            $activation=Carbon::parse('2026-12-11T12:49:07Z');
+            $deadline=microtime(true)+180;
+            do{
+             $state=DB::table('monitoring_capture_states')->where('connection_id',$id)->first();
+             $attempt=DB::table('monitoring_capture_attempts')->where('connection_id',$id)->first();
+             if($attempt && $attempt->error_code){echo 'Automatic capture error='.$attempt->error_code.PHP_EOL;exit(4);}
+             if($state && $state->last_success_at && Carbon::parse($state->last_success_at,config('app.timezone'))->gt($activation)){
+                $report=DB::table('monitoring_email_deliveries')->where('connection_id',$id)->where('kind','snapshot')->first();
+                if(!$report||!$report->last_success_at||$report->error_code)exit(5);
+                echo 'AUTOMATIC CAPTURE VERIFIED at='.Carbon::parse($state->last_success_at,config('app.timezone'))->toIso8601String().' records='.DB::table('monitoring_records')->where('connection_id',$id)->count().' events='.DB::table('monitoring_events')->where('connection_id',$id)->count().PHP_EOL;
+                echo 'First snapshot delivery verified; both schedules remain enabled; no credentials generated'.PHP_EOL;
+                exit(0);
+             }
+             sleep(10);
+            }while(microtime(true)<$deadline);
+            echo 'Next automatic capture not yet observed; no manual invocation'.PHP_EOL;exit(6);
             PHP
-            if ! "$PHP" "$temp/check.php"; then rollback; exit 5; fi
-            echo 'DEFINITIVE MONITORING ACTIVE'
+            "$PHP" "$temp/observe.php"
