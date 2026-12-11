@@ -19,6 +19,7 @@ jobs:
           key: ${{ secrets.PLESK_SSH_KEY }}
           port: 22
           command_timeout: 15m
+          script: |
             set -euo pipefail
             cd /var/www/vhosts/lu3g.com/centro.lu3g.com
             test "$(git -C /var/www/vhosts/lu3g.com/git/centro-lu3g rev-parse HEAD)" = "7dd1363c1a1cc35adc4bab192ca060d9cb00e837"
@@ -108,7 +109,7 @@ jobs:
                 $replay=$oauth->token(Request::create($base.'/monitoring/ai/oauth/token','POST',$refresh));
                 if($replay->getStatusCode()!==400||$rpc($new->getData(true)['access_token'],'tools/list')->getStatusCode()!==401)throw new RuntimeException('replay');
                 $ok=true;
-            } catch(Throwable $e){echo 'OAuth synthetic verification failed at '.$e->getMessage().PHP_EOL;}
+            } catch(Throwable){echo 'OAuth synthetic verification failed'.PHP_EOL;}
             finally{DB::rollBack();}
             if(!$ok||!$id||DB::table('ai_monitoring_connections')->where('id',$id)->exists()||DB::table('ai_monitoring_oauth_clients')->where('id',$client)->exists()||DB::table('ai_monitoring_grants')->where('connection_id',$id)->exists()||DB::table('ai_monitoring_access_logs')->where('connection_id',$id)->exists())exit(22);
             echo 'OAuth code/PKCE, four tools, empty scope, refresh and replay verified; synthetic rows rolled back'.PHP_EOL;
