@@ -1,4 +1,4 @@
-name: Monitoring SMTP preflight (no send)
+name: Monitoring dedicated SMTP configuration and single test
 on:
   push:
     branches: [monitoring-controlled-preflight-20261211]
@@ -11,7 +11,7 @@ jobs:
   preflight:
     runs-on: ubuntu-latest
     steps:
-      - name: Verify authorized sender and unchanged pilot
+      - name: Configure reference, verify preview, send once
         uses: appleboy/ssh-action@v1.2.2
         with:
           host: ${{ secrets.PLESK_HOST }}
@@ -23,9 +23,12 @@ jobs:
             set -euo pipefail
             cd /var/www/vhosts/lu3g.com/centro.lu3g.com
             PHP=/opt/plesk/php/8.3/bin/php
+            test "$(git -C /var/www/vhosts/lu3g.com/git/centro-lu3g rev-parse HEAD)" = "13aa600629e75c57d07f0f0599e2669a7ec9e171"
+            exec 9>/tmp/centro-lu3g-deploy.lock
+            flock -n 9
             temp=$(mktemp -d)
             trap 'rm -rf -- "$temp"' EXIT
-            cat > "$temp/check.php" <<'PHP'
+            cat > "$temp/configure.php" <<'PHP'
             <?php
             require getcwd().'/vendor/autoload.php';
             $app = require getcwd().'/bootstrap/app.php';
@@ -33,23 +36,110 @@ jobs:
             use Illuminate\Support\Facades\DB;
             use App\Models\ApiConnection;
             use App\Services\MonitoringAccess;
+            use App\Services\MonitoringCapture;
             try {
-                if (config('monitoring.capture.enabled') !== false || config('monitoring.email.enabled') !== false) throw new RuntimeException('unsafe_flags');
-                $c = ApiConnection::findOrFail('01a264ff-edb1-7051-8e0b-b6d737d38b67');
-                $user = DB::table('users')->where('email',MonitoringAccess::EMAIL)->where('account_status','active')->value('id');
-                if (!$user || !$c->enabled() || $c->created_by !== $user || $c->kind !== 'general' || $c->scopes !== ['monitoring:read','monitoring:clients:read','monitoring:projects:read','monitoring:tasks:read']) throw new RuntimeException('pilot_changed');
-                $p=$c->access_policy;
-                if (($p['clients']['all']??true) || ($p['projects']['all']??true) || ($p['users']['all']??true) || count($p['clients']['ids']??[])!==3 || count($p['projects']['ids']??[])!==3 || ($p['users']['ids']??[])!==[$user]) throw new RuntimeException('pilot_scope_changed');
-                if (DB::table('monitoring_email_settings')->where('enabled',true)->exists()) throw new RuntimeException('email_preferences_enabled');
+                if (config('monitoring.capture.enabled') !== false || config('monitoring.email.enabled') !== false ||
+                    DB::table('monitoring_email_settings')->where('enabled',true)->exists()) throw new RuntimeException();
+                $id='01a264ff-edb1-7051-8e0b-b6d737d38b67';
+                $c=ApiConnection::findOrFail($id);
+                $user=DB::table('users')->where('email',MonitoringAccess::EMAIL)->where('account_status','active')->value('id');
+                $state=DB::table('monitoring_capture_states')->where('connection_id',$id)->first();
+                if (!$user || !$state || !$c->enabled() || $state->fingerprint!==MonitoringCapture::fingerprint($c,$user)) throw new RuntimeException();
+                if(DB::table('monitoring_email_deliveries')->where('connection_id',$id)->where('kind','test')->exists()) throw new RuntimeException();
                 $s=DB::table('email_settings')->first(['smtp_enabled','smtp_host','smtp_port','smtp_username','smtp_password','smtp_from_email','smtp_secure']);
-                if (!$s || !$s->smtp_enabled) { echo 'Existing SMTP disabled or missing'.PHP_EOL; exit(2); }
-                $from=strtolower(trim((string)$s->smtp_from_email));
-                $match=$from!=='' && strcasecmp($from,trim((string)$s->smtp_username))===0;
-                $corporate=filter_var($from,FILTER_VALIDATE_EMAIL) && str_ends_with($from,'@lu3g.it');
-                $complete=filled($s->smtp_host)&&filled($s->smtp_password);
-                echo 'Existing SMTP sender='.$from.' port='.(int)$s->smtp_port.' secure='.($s->smtp_secure?'yes':'no').' auth_matches_sender='.($match?'yes':'no').' corporate='.($corporate?'yes':'no').' complete='.($complete?'yes':'no').PHP_EOL;
-                echo 'Dedicated SMTP already configured='.(config('monitoring.email.smtp.host') && config('monitoring.email.smtp.username') && config('monitoring.email.smtp.password')?'yes':'no').PHP_EOL;
-                echo 'Pilot scopes verified; both automatic flags false'.PHP_EOL;
-            } catch(Throwable $e) { echo 'Preflight stopped; no changes or send'.PHP_EOL; exit(3); }
+                if(!$s || !$s->smtp_enabled || !$s->smtp_secure || (int)$s->smtp_port!==587 || strtolower($s->smtp_from_email)!=='centro@lu3g.com' || strtolower($s->smtp_username)!=='centro@lu3g.com' || !$s->smtp_host || !$s->smtp_password) throw new RuntimeException();
+                // Persist only the reference and sender; no SMTP password is copied.
+                $path=realpath(getcwd().'/.env');
+                if(!$path || !is_writable($path)) throw new RuntimeException();
+                $old=file_get_contents($path);
+                $before=Dotenv\Dotenv::parse($old);
+                $expect=$before;
+                $updated=$old;
+                foreach(['MONITORING_SMTP_SOURCE'=>'centro','MONITORING_EMAIL_FROM'=>'centro@lu3g.com','MONITORING_CAPTURE_ENABLED'=>'false','MONITORING_EMAIL_ENABLED'=>'false'] as $key=>$value) {
+                    if(array_key_exists($key,$before)) {
+                        if((string)$before[$key]===$value) continue;
+                        if($key==='MONITORING_SMTP_SOURCE' && $before[$key]==='dedicated') {
+                            $updated=preg_replace('/^'.preg_quote($key,'/').'=.*$/m',$key.'='.$value,$updated,1,$count);
+                            if($count!==1) throw new RuntimeException();
+                        } else throw new RuntimeException();
+                    } else $updated.=(str_ends_with($updated,"\n")?'':"\n").$key.'='.$value."\n";
+                    $expect[$key]=$value;
+                }
+                $actual=Dotenv\Dotenv::parse($updated);
+                ksort($expect);ksort($actual);
+                if($actual!==$expect) throw new RuntimeException();
+                if($updated!==$old) {
+                    $tmp=tempnam(dirname($path),'.monitoring-config-');
+                    try {
+                        if(file_put_contents($tmp,$updated,LOCK_EX)!==strlen($updated)) throw new RuntimeException();
+                        if(fileowner($tmp)!==fileowner($path) && !chown($tmp,fileowner($path))) throw new RuntimeException();
+                        if(filegroup($tmp)!==filegroup($path) && !chgrp($tmp,filegroup($path))) throw new RuntimeException();
+                        if(!chmod($tmp,fileperms($path)&0777) || !rename($tmp,$path)) throw new RuntimeException();
+                    } finally { if(is_file($tmp)) unlink($tmp); }
+                }
+                echo 'Dedicated SMTP reference configured; no credential copied; original SMTP settings untouched'.PHP_EOL;
+            } catch(Throwable $e) { echo 'Configuration stopped; no email sent'.PHP_EOL; exit(2); }
             PHP
-            "$PHP" "$temp/check.php"
+            "$PHP" "$temp/configure.php"
+            if ! "$PHP" artisan config:cache --no-interaction > "$temp/cache-result.log" 2>&1; then
+                echo 'Configuration cache failed; no email sent'; exit 3
+            fi
+            cat > "$temp/send.php" <<'PHP'
+            <?php
+            require getcwd().'/vendor/autoload.php';
+            $app = require getcwd().'/bootstrap/app.php';
+            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+            use Illuminate\Support\Facades\DB;
+            use Illuminate\Support\Facades\Artisan;
+            use App\Models\ApiConnection;
+            use App\Services\MonitoringAccess;
+            use App\Services\MonitoringCapture;
+            use App\Services\MonitoringRecords;
+            use App\Services\MonitoringEmail;
+            use App\Services\MonitoringSmtpTransport;
+            $stage='effective configuration';
+            try {
+                if(config('monitoring.capture.enabled')!==false || config('monitoring.email.enabled')!==false || DB::table('monitoring_email_settings')->where('enabled',true)->exists()) throw new RuntimeException();
+                $id='01a264ff-edb1-7051-8e0b-b6d737d38b67';
+                $c=ApiConnection::findOrFail($id);
+                $user=DB::table('users')->where('email',MonitoringAccess::EMAIL)->where('account_status','active')->value('id');
+                $state=DB::table('monitoring_capture_states')->where('connection_id',$id)->first();
+                if(!$user || !$state || !$c->enabled() || $state->fingerprint!==MonitoringCapture::fingerprint($c,$user)) throw new RuntimeException();
+                $original=config('mail');
+                $transport=app(MonitoringSmtpTransport::class)->resolve();
+                if(!$transport || $transport['from']!=='centro@lu3g.com' || $transport['smtp']['port']!==587 || $transport['smtp']['scheme']!=='smtp' || !$transport['smtp']['require_tls'] || $original!==config('mail')) throw new RuntimeException();
+                $stage='preview';
+                $p=$c->access_policy;
+                $preview=app(MonitoringEmail::class)->preview($c,'snapshot')['data'];
+                $records=app(MonitoringRecords::class);
+                $common=['entity_type','entity_id','title','client_id','project_id','status','priority','due_at','assigned_to_me','followed_by_me','blocked','blocker_reason','last_activity_at','url','details'];
+                $allowed=[
+                    'clients'=>['id','name','active','website','updated_at'],
+                    'projects'=>['id','name','client_id','status','updated_at','task_counts'],
+                    'tasks'=>['id','title','client_id','project_id','parent_task_id','task_type','status','priority','start_date','due_date','due_time','recurring_enabled','recurring_interval_value','recurring_interval_unit','updated_at','google_cancelled_at','teamleader_cancelled_at','google_starts_at','google_ends_at','teamleader_starts_at','teamleader_ends_at','assignees','followers','dependency_ids','blocker_source'],
+                ];
+                foreach($preview['data'] as $r) {
+                    $m=$r['entity_type'];
+                    if(!isset($allowed[$m]) || array_diff(array_keys($r),$common) || array_diff(array_keys($r['details']),$allowed[$m])) throw new RuntimeException();
+                    if(!$records->query($c,$m)->where('id',$r['entity_id'])->exists()) throw new RuntimeException();
+                    if($r['client_id'] && !in_array($r['client_id'],$p['clients']['ids'],true)) throw new RuntimeException();
+                    if($r['project_id'] && !in_array($r['project_id'],$p['projects']['ids'],true)) throw new RuntimeException();
+                    foreach(['assignees','followers'] as $k) if(array_diff($r['details'][$k]??[],[$user])) throw new RuntimeException();
+                    foreach($r['details']['dependency_ids']??[] as $dep) if(!$records->query($c,'tasks')->where('id',$dep)->exists()) throw new RuntimeException();
+                    if(preg_match('/(?:password\s*[:=]|bearer\s+\S+|api[_ -]?key\s*[:=]|-----BEGIN [A-Z ]*PRIVATE KEY-----|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/i',(string)$r['title'])) throw new RuntimeException();
+                }
+                if(!$preview['data']) throw new RuntimeException();
+                $hash=hash('sha256',json_encode(['data'=>$preview['data'],'has_more'=>$preview['has_more']],JSON_THROW_ON_ERROR));
+                echo 'Preview verified: '.count($preview['data']).' records; unchanged explicit pilot scope; no sensitive keys'.PHP_EOL;
+                $stage='single authorized SMTP attempt';
+                $exit=Artisan::call('monitoring:email-test',['connection'=>$id,'--preview-hash'=>$hash]);
+                $delivery=DB::table('monitoring_email_deliveries')->where('connection_id',$id)->where('kind','test')->first();
+                if($exit!==0 || !$delivery || !$delivery->last_success_at || $delivery->error_code) {
+                    echo 'Test acceptance not confirmed; no resend'.PHP_EOL; exit(4);
+                }
+                if($original!==config('mail') || config('monitoring.capture.enabled')!==false || config('monitoring.email.enabled')!==false || DB::table('monitoring_email_settings')->where('enabled',true)->exists()) throw new RuntimeException();
+                echo 'SMTP ACCEPTED ONE MESSAGE from='.$transport['from'].' recipient='.MonitoringAccess::EMAIL.' subject=[CENTRO MONITORING] TEST attachment=centro-monitoring.json'.PHP_EOL;
+                echo 'Both automatic flags false; pilot scope unchanged; default mailer unchanged'.PHP_EOL;
+            } catch(Throwable $e) { echo 'Stopped at '.$stage.'; no retry'.PHP_EOL; exit(5); }
+            PHP
+            "$PHP" "$temp/send.php"
