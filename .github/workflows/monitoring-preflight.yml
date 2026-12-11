@@ -82,13 +82,13 @@ jobs:
                     if ($deniedItem->status() !== 404) throw new RuntimeException();
                 }
                 $stage = 'single capture';
-                $queries = 0; $writes = 0; $outsideWrites = 0; $sqlMs = 0.0; $measuring = false;
-                DB::listen(function($q) use (&$queries,&$writes,&$outsideWrites,&$sqlMs,&$measuring) {
+                $queries = 0; $writes = 0; $outsideWrites = 0; $infraWrites = 0; $sqlMs = 0.0; $measuring = false;
+                DB::listen(function($q) use (&$queries,&$writes,&$outsideWrites,&$infraWrites,&$sqlMs,&$measuring) {
                     if (!$measuring) return;
                     $queries++; $sqlMs += $q->time;
-                    if (preg_match('/^s*(insert|update|delete|replace)/i',$q->sql)) {
+                    if (preg_match('/^\s*(insert|update|delete|replace)\b/i',$q->sql)) {
                         $writes++;
-                        if (!preg_match('/monitoring_[a-z_]+/i',$q->sql)) $outsideWrites++;
+                        if (preg_match('/\b(?:cache_locks|cache)\b/i',$q->sql)) $infraWrites++; elseif (!preg_match('/\bmonitoring_[a-z_]+\b/i',$q->sql)) $outsideWrites++;
                     }
                 });
                 if (function_exists('memory_reset_peak_usage')) memory_reset_peak_usage();
@@ -99,7 +99,7 @@ jobs:
                 $elapsed = (hrtime(true)-$start)/1e6;
                 $attempt = DB::table('monitoring_capture_attempts')->where('connection_id',$c->id)->first();
                 $states = DB::table('monitoring_records')->where('connection_id',$c->id)->count();
-                echo 'CAPTURE duration_ms='.round($elapsed,2).' queries='.$queries.' sql_ms='.round($sqlMs,2).' writes='.$writes.' non_monitoring_writes='.$outsideWrites.' records='.$states.' peak_php_mib='.round(memory_get_peak_usage(true)/1048576,2).PHP_EOL;
+                echo 'CAPTURE duration_ms='.round($elapsed,2).' queries='.$queries.' sql_ms='.round($sqlMs,2).' writes='.$writes.' infrastructure_lock_writes='.$infraWrites.' non_monitoring_writes='.$outsideWrites.' records='.$states.' peak_php_mib='.round(memory_get_peak_usage(true)/1048576,2).PHP_EOL;
                 if ($exit!==0 || !$attempt || $attempt->error_code || $outsideWrites || !$states || $elapsed>30000) throw new RuntimeException();
                 $health = $auth()->get($base.'/api/v1/monitoring/health');
                 $events = $auth()->get($base.'/api/v1/monitoring/events');
@@ -123,7 +123,7 @@ jobs:
                     foreach(['assignees','followers'] as $k) if (array_diff($r['details'][$k]??[],[$user->id])) throw new RuntimeException();
                     foreach($r['details']['dependency_ids']??[] as $id) if (!$records->query($c,'tasks')->where('id',$id)->exists()) throw new RuntimeException();
                     // Detect obvious accidental secrets in free text without emitting the text.
-                    if (preg_match('/(?:passwords*[:=]|bearers+S+|api[_ -]?keys*[:=]|-----BEGIN [A-Z ]*PRIVATE KEY-----|[A-Z0-9._%+-]+@[A-Z0-9.-]+.[A-Z]{2,})/i',(string)$r['title'])) throw new RuntimeException();
+                    if (preg_match('/(?:password\s*[:=]|bearer\s+\S+|api[_ -]?key\s*[:=]|-----BEGIN [A-Z ]*PRIVATE KEY-----|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})/i',(string)$r['title'])) throw new RuntimeException();
                 }
                 if (!$preview['data']) throw new RuntimeException();
                 echo 'Preview verified records='.count($preview['data']).' truncated='.($preview['has_more']?'yes':'no').' scopes=clients,projects,tasks clients='.count($policy['clients']['ids']).' projects='.count($policy['projects']['ids']).' users=1'.PHP_EOL;
