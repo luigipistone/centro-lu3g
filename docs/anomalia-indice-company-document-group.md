@@ -23,3 +23,18 @@ dall'utente e dagli ambiti. L'indice potrebbe influire sulle prestazioni
 o su altre operazioni ordinarie, che sono fuori perimetro.
 La valutazione effettiva pre-deploy verifica assenza di altri scostamenti,
 piano e durata delle letture e assenza di duplicati, senza alterare nulla.
+
+## Verifica effettiva autorizzata e rilascio
+
+- MariaDB produzione 10.5.29: storia delle migrazioni verificata, unica
+  pendente la nuova migrazione AI; indice composto ancora assente.
+- In transazione di sola lettura: zero coppie duplicate, piano EXPLAIN
+  disponibile, proiezione IN equivalente a EXISTS e senza duplicazioni
+  per tutti gli 11 utenti attivi; massimo 8 ms al primo controllo e
+  6 ms al ricontrollo immediatamente prima della migrazione.
+- Nessuna modifica alla tabella, all'indice, alle migrazioni storiche o
+  alle registrazioni storiche. L'eccezione è specifica per questo rilascio
+  e non costituisce autorizzazione a correggere la tabella.
+- Applicata esclusivamente `2026_12_11_000300_create_ai_monitoring_tables`
+  dopo backup privato verificato (33.087.325 byte, 137 tabelle, SHA-256
+  verificato e terminazione del dump presente).

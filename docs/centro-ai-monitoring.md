@@ -198,3 +198,15 @@ AI; le colonne richieste erano presenti, ma non risulta l'indice univoco
 composito equivalente atteso. Esito **bloccante** (uscita 7).
 Nessun backup, migrazione, deploy o modifica di dati/indici in produzione
 eseguiti in questa fase; non si è corretta la migrazione storica.
+
+### Rilascio controllato del 11 dicembre 2026
+
+Eccezione specifica autorizzata e verificata in sola lettura; vedere il
+documento separato `docs/anomalia-indice-company-document-group.md`.
+Backup privato verificato, unica nuova migrazione eseguita sul database
+MariaDB 10.5.29. Verificato portale Dotta, confini HTTP 401 delle API
+preesistenti, login richiesto per gestione agenti, metadata OAuth
+HTTPS, PKCE e refresh. Una transazione sintetica con ambiti vuoti,
+interamente annullata senza credenziali persistenti, ha verificato
+scambio codice, quattro strumenti, rinnovo e rilevamento replay.
+Nessun dato operativo letto dal test sintetico e nessuna email inviata.
