@@ -40,7 +40,7 @@ class AiMonitoringController extends Controller
         $nonce = bin2hex(random_bytes(16));
 
         return response()->view($view, ['nonce' => $nonce] + $data, $status)->withHeaders(self::headers())
-            ->header('Content-Security-Policy', "default-src 'none'; script-src 'nonce-$nonce'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+            ->header('Content-Security-Policy', "default-src 'none'; script-src 'nonce-$nonce'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
     }
 
     public function manage(Request $r)

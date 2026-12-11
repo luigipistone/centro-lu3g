@@ -1,107 +1,86 @@
 @php
     $aiConnection = $aiConnection ?? null;
+    $moduleLabels = ['clients'=>'Clienti','projects'=>'Progetti','tasks'=>'Task','calendar'=>'Calendario','holidays'=>'Festività','availability'=>'Disponibilità','requests'=>'Richieste clienti','inventory'=>'Inventario','comments'=>'Commenti','notifications'=>'Notifiche','services'=>'Servizi','documents'=>'Documenti','airmail'=>'Airmail','video'=>'Conversioni video','smtp'=>'SMTP','smtp_tests'=>'Test SMTP','testing_sites'=>'Siti di test','ai_agency'=>'Agenzia AI','backups'=>'Backup','report_sync'=>'Sincronizzazione report','editorial'=>'Editoriale','licenses'=>'Licenze','password_summary'=>'Riepilogo password','wordpress'=>'WordPress','figma'=>'Figma'];
     $portalTitle = $aiConnection ? 'Centro AI Monitoring' : 'Centro · Dotta';
     $portalIndex = $aiConnection ? route('monitoring.ai.portal', $aiConnection) : route('monitoring.dotta.index');
     $portalLogin = $aiConnection ? route('monitoring.ai.login', $aiConnection) : route('monitoring.dotta.login');
     $portalLogout = $aiConnection ? route('monitoring.ai.logout', $aiConnection) : route('monitoring.dotta.logout');
 @endphp
-<!doctype html>
-<html lang="it">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="robots" content="noindex,nofollow,noarchive">
-    <title>{{ $portalTitle }}</title>
-    <style>
-        :root{color-scheme:light;--ink:#182738;--muted:#64748b;--line:#d9e2ea;--accent:#096c72;--surface:#fff}
-        *{box-sizing:border-box}body{margin:0;background:#f0f5f6;color:var(--ink);font:15px/1.5 system-ui,sans-serif}
-        header{background:#132d36;color:#fff;padding:20px max(20px,calc((100vw - 1200px)/2));display:flex;justify-content:space-between;align-items:center;gap:16px}
-        header strong{font-size:19px}header small{display:block;color:#b8d9db}main{max-width:1200px;margin:32px auto;padding:0 20px}
-        .card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:24px;margin-bottom:18px;box-shadow:0 6px 24px #22334409}
-        .narrow{max-width:490px;margin:45px auto}h1,h2{margin:0 0 12px;line-height:1.2}p{margin:0 0 16px;color:var(--muted)}
-        label{display:grid;gap:6px;font-size:13px;font-weight:650}input,select,button{font:inherit;border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0;background:white;color:var(--ink)}
-        button{cursor:pointer;font-weight:650}button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}button:disabled{opacity:.45;cursor:not-allowed}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #54abb0;outline-offset:2px}
-        .stack{display:grid;gap:14px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}.actions,.tabs{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:18px}.tabs{margin-top:0;margin-bottom:20px}.tabs button[aria-selected=true]{background:#d7efec;border-color:#81b9b6;color:#075c60}
-        .badge{display:inline-flex;border:1px solid #9dd4ce;padding:4px 9px;border-radius:99px;color:#d6f6f1;background:#1a454c;font-size:12px}.notice{background:#eff8f7;padding:13px;border-radius:9px;margin-bottom:16px;color:#164d52}
-        .error{background:#fff0ec;color:#9b3521}.row{display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}
-        pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#10232d;color:#d8edf2;padding:18px;border-radius:10px;font:13px/1.6 ui-monospace,monospace;max-height:65vh;overflow:auto;margin:16px 0 0}
-        .table-wrap{overflow:auto}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-size:12px}td button{padding:5px 9px;font-size:12px}
-        [hidden]{display:none!important}footer{color:var(--muted);font-size:12px;text-align:center;margin:24px 0}
-        @media(max-width:600px){main{margin:20px auto;padding:0 12px}.card{padding:16px}header{padding:14px}pre{font-size:12px}}
-    </style>
-</head>
-<body>
-<header><div><strong>{{ $portalTitle }}</strong><small>Monitoraggio operativo riservato</small></div>
+@extends('layouts.monitoring', ['monitoringOwner' => $mode === 'setup', 'monitoringDashboard' => $mode === 'dashboard', 'monitoringTitle' => $portalTitle])
+@section('subtitle', 'Monitoraggio operativo riservato · sola lettura')
+@section('header-actions')
 @if($mode === 'dashboard')
-<form method="post" action="{{ $portalLogout }}">@csrf<button type="submit">Esci</button></form>
-@else <span class="badge">Sola lettura</span> @endif
-</header>
-<main>
+<form method="post" action="{{ $portalLogout }}">@csrf<button class="btn btn-outline" type="submit">Esci</button></form>
+@endif
+@endsection
+@section('content')
 @if($mode === 'login')
-<section class="card narrow">
-<h1>Accesso privato</h1><p>Utilizza esclusivamente la password dedicata alla connessione. Non occorrono credenziali di Centro o token API.</p>
-@if(isset($message))<div class="notice error" role="alert">{{ $message }}</div>@endif
-<form method="post" action="{{ $portalLogin }}" class="stack">
+<section class="surface monitoring-card">
+<h1 class="mb-2 text-2xl font-bold text-gray-950">Accesso privato</h1><p class="monitoring-muted mb-3 text-sm">Utilizza esclusivamente la password dedicata alla connessione. Non occorrono credenziali di Centro o token API.</p>
+@if(isset($message))<div class="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700" role="alert">{{ $message }}</div>@endif
+<form method="post" action="{{ $portalLogin }}" class="monitoring-stack">
 @csrf
-<label>Password agente<input name="password" type="password" required maxlength="72" autocomplete="current-password" autofocus></label>
-<button type="submit" class="primary">Accedi al monitoraggio</button>
+<label class="monitoring-label">Password agente<input class="form-control" name="password" type="password" required maxlength="72" autocomplete="current-password" autofocus></label>
+<button type="submit" class="btn btn-primary">Accedi al monitoraggio</button>
 </form>
 </section>
 @elseif($mode === 'setup')
-<section class="card narrow">
-<h1>Gestione accesso Dotta</h1><p>Riservato al proprietario della connessione definitiva. Impostare o cambiare la password invalida tutte le sessioni Dotta precedenti.</p>
-<div class="notice">Stato: {{ $configured ? 'Accesso configurato' : 'Accesso non configurato' }}</div>
-@if(isset($message))<div class="notice" role="status">{{ $message }}</div>@endif
-<form method="post" action="{{ route('monitoring.dotta.configure') }}" class="stack">
+<section class="surface monitoring-card">
+<h1 class="mb-2 text-2xl font-bold text-gray-950">Gestione accesso Dotta</h1><p class="monitoring-muted mb-3 text-sm">Riservato al proprietario della connessione definitiva. Impostare o cambiare la password invalida tutte le sessioni Dotta precedenti.</p>
+<div class="monitoring-panel text-sm">Stato: {{ $configured ? 'Accesso configurato' : 'Accesso non configurato' }}</div>
+@if(isset($message))<div class="monitoring-panel text-sm" role="status">{{ $message }}</div>@endif
+<form method="post" action="{{ route('monitoring.dotta.configure') }}" class="monitoring-stack">
 @csrf
-<label>Password attuale Centro<input name="current_password" type="password" required autocomplete="current-password"></label>
-<label>Nuova password Dotta (20–72 byte)<input type="password" name="password" minlength="20" maxlength="72" autocomplete="new-password"></label>
-<label>Conferma password Dotta<input type="password" name="password_confirmation" minlength="20" maxlength="72" autocomplete="new-password"></label>
-<button type="submit" name="action" value="configure" class="primary">Imposta / cambia password</button>
-@if($configured)<button type="submit" name="action" value="revoke">Revoca accesso Dotta</button>@endif
+<label class="monitoring-label">Password attuale Centro<input class="form-control" name="current_password" type="password" required autocomplete="current-password"></label>
+<label class="monitoring-label">Nuova password Dotta (20–72 byte)<input class="form-control" type="password" name="password" minlength="20" maxlength="72" autocomplete="new-password"></label>
+<label class="monitoring-label">Conferma password Dotta<input class="form-control" type="password" name="password_confirmation" minlength="20" maxlength="72" autocomplete="new-password"></label>
+<button type="submit" name="action" value="configure" class="btn btn-primary">Imposta / cambia password</button>
+@if($configured)<button class="btn btn-outline text-red-600" type="submit" name="action" value="revoke">Revoca accesso Dotta</button>@endif
 </form>
 </section>
 @else
-<section class="card">
-<div class="row"><div><h1>{{ $aiConnection ? "Centro AI Monitoring" : "Monitoring Dotta" }}</h1><p>Consulta i dati autorizzati e il registro incrementale. Nessuna operazione di modifica.</p></div><span class="badge">Sola lettura · 5 min</span></div>
-<nav class="tabs" aria-label="Tipo di consultazione">
-<button type="button" data-kind="snapshot" aria-selected="true">Snapshot</button>
-<button type="button" data-kind="events" aria-selected="false">Eventi</button>
-<button type="button" data-kind="health" aria-selected="false">Health</button>
-<button type="button" data-kind="items" aria-selected="false">Dettagli</button>
+<section class="surface monitoring-card">
+<div class="monitoring-row"><div><h1 class="text-xl font-bold text-gray-950">{{ $aiConnection ? "Centro AI Monitoring" : "Monitoring Dotta" }}</h1><p class="monitoring-muted mb-3 text-sm">Consulta i dati autorizzati e il registro incrementale. Nessuna operazione di modifica.</p></div><span class="monitoring-pill">Sola lettura · 5 min</span></div>
+<nav class="monitoring-tabs" aria-label="Tipo di consultazione">
+<button class="btn btn-outline" type="button" data-kind="snapshot" aria-selected="true">Snapshot</button>
+<button class="btn btn-outline" type="button" data-kind="events" aria-selected="false">Eventi</button>
+<button class="btn btn-outline" type="button" data-kind="health" aria-selected="false">Health</button>
+<button class="btn btn-outline" type="button" data-kind="items" aria-selected="false">Dettagli</button>
 </nav>
 <form id="filters">
-<div class="grid">
-<label id="module-label">Modulo<select id="module"><option value="">Tutti i moduli autorizzati</option>@foreach($modules as $module)<option value="{{ $module }}">{{ $module }}</option>@endforeach</select></label>
-<label data-for="snapshot events">Record per pagina<select id="limit"><option>25</option><option>50</option><option selected>100</option></select></label>
-<label data-for="snapshot">Stato<input id="status" maxlength="40" placeholder="es. in_progress"></label>
-<label data-for="snapshot">Priorità<input id="priority" maxlength="40"></label>
-<label data-for="snapshot">Dal<input id="from" type="date"></label>
-<label data-for="snapshot">Al<input id="to" type="date"></label>
-<label data-for="snapshot">Aggiornati da<input id="updated_since" type="date"></label>
-<label data-for="snapshot">ID cliente<input id="client_id" maxlength="36"></label>
-<label data-for="snapshot">ID progetto<input id="project_id" maxlength="36"></label>
-<label data-for="snapshot">Assegnati a me<select id="assigned_to_me"><option value="">Tutti</option><option value="1">Sì</option><option value="0">No</option></select></label>
-<label data-for="snapshot">Seguiti da me<select id="followed_by_me"><option value="">Tutti</option><option value="1">Sì</option><option value="0">No</option></select></label>
-<label data-for="items">ID record<input id="entity_id" maxlength="36" placeholder="UUID"></label>
+<div class="monitoring-grid">
+<label class="monitoring-label" id="module-label">Modulo<select class="form-control" id="module"><option value="">Tutti i moduli autorizzati</option>@foreach($modules as $module)<option value="{{ $module }}">{{ $moduleLabels[$module] ?? $module }}</option>@endforeach</select></label>
+<label class="monitoring-label" data-for="snapshot events">Record per pagina<select class="form-control" id="limit"><option>25</option><option>50</option><option selected>100</option></select></label>
+<label class="monitoring-label" data-for="snapshot">Stato<input class="form-control" id="status" maxlength="40" placeholder="es. in_progress"></label>
+<label class="monitoring-label" data-for="snapshot">Priorità<input class="form-control" id="priority" maxlength="40"></label>
+<label class="monitoring-label" data-for="snapshot">Dal<input class="form-control" id="from" type="date"></label>
+<label class="monitoring-label" data-for="snapshot">Al<input class="form-control" id="to" type="date"></label>
+<label class="monitoring-label" data-for="snapshot">Aggiornati da<input class="form-control" id="updated_since" type="date"></label>
+<label class="monitoring-label" data-for="snapshot">ID cliente<input class="form-control" id="client_id" maxlength="36"></label>
+<label class="monitoring-label" data-for="snapshot">ID progetto<input class="form-control" id="project_id" maxlength="36"></label>
+<label class="monitoring-label" data-for="snapshot">Assegnati a me<select class="form-control" id="assigned_to_me"><option value="">Tutti</option><option value="1">Sì</option><option value="0">No</option></select></label>
+<label class="monitoring-label" data-for="snapshot">Seguiti da me<select class="form-control" id="followed_by_me"><option value="">Tutti</option><option value="1">Sì</option><option value="0">No</option></select></label>
+<label class="monitoring-label" data-for="items">ID record<input class="form-control" id="entity_id" maxlength="36" placeholder="UUID"></label>
 </div>
-<div class="actions"><button type="submit" class="primary">Consulta</button><button type="button" id="next" disabled>Pagina successiva</button><button type="button" id="resume" hidden>Nuovi eventi</button><button type="button" id="baseline" hidden>Eventi da questo snapshot</button><button type="button" id="restart">Ricomincia</button></div>
+<div class="monitoring-actions"><button type="submit" class="btn btn-primary">Consulta</button><button class="btn btn-outline" type="button" id="next" disabled>Pagina successiva</button><button class="btn btn-outline" type="button" id="resume" hidden>Nuovi eventi</button><button class="btn btn-outline" type="button" id="baseline" hidden>Eventi da questo snapshot</button><button class="btn btn-outline" type="button" id="restart">Ricomincia</button></div>
 </form>
 </section>
-<section class="card">
-<div class="row"><h2>Risultato</h2><span id="summary" role="status" aria-live="polite">Caricamento…</span></div>
-<p id="hint">Le pagine contengono al massimo 100 record. Usa i dettagli per approfondire un record.</p>
-<div class="table-wrap"><table id="table" hidden><thead><tr><th>Modulo</th><th>Record</th><th>Stato / evento</th><th>Dettagli</th></tr></thead><tbody id="rows"></tbody></table></div>
-<pre id="json" tabindex="0" aria-label="Risposta JSON"></pre>
+<section class="surface monitoring-card">
+<div class="monitoring-row"><h2 class="text-lg font-bold text-gray-950">Risultato</h2><span id="summary" role="status" aria-live="polite">Caricamento…</span></div>
+<p class="monitoring-muted mt-2 text-sm" id="hint">Le pagine contengono al massimo 100 record. Usa i dettagli per approfondire un record.</p>
+<div class="monitoring-table-wrap"><table class="monitoring-table" id="table" hidden><thead><tr><th>Modulo</th><th>Record</th><th>Stato / evento</th><th>Dettagli</th></tr></thead><tbody id="rows"></tbody></table></div>
+<pre class="monitoring-json mt-4" id="json" tabindex="0" aria-label="Risposta JSON"></pre>
 </section>
 @endif
-<footer>Dati riservati · Non condividere la password o la sessione · Nessun invio email</footer>
-</main>
+<footer class="monitoring-footer">Dati riservati · Non condividere la password o la sessione · Nessun invio email</footer>
+@endsection
+@section('scripts')
 @if($mode === 'dashboard')
 <script nonce="{{ $nonce }}">
 'use strict';
 const base = @json($portalIndex);
 const modules = @json($modules);
+const moduleLabels = @json($moduleLabels);
 const el = id => document.getElementById(id);
 let kind = 'snapshot', last = null, lastQuery = null, loading = false;
 const cursors = new Map(), baselines = new Map();
@@ -109,7 +88,7 @@ const fields = ['status','priority','from','to','updated_since','client_id','pro
 const moduleKey = () => el('module').value || '*';
 function setKind(value) {
     kind = value; last = null; lastQuery = null;
-    document.querySelectorAll('[data-kind]').forEach(btn => btn.setAttribute('aria-selected', String(btn.dataset.kind === kind)));
+    document.querySelectorAll('[data-kind]').forEach(btn => {btn.setAttribute('aria-selected', String(btn.dataset.kind === kind)); if(btn.classList.contains('nav-link'))btn.classList.toggle('nav-link-active',btn.dataset.kind===kind);});
     document.querySelectorAll('[data-for]').forEach(node => node.hidden = !node.dataset.for.split(' ').includes(kind));
     el('next').disabled = true; el('resume').hidden = kind !== 'events';
     el('baseline').hidden = kind !== 'events';
@@ -142,11 +121,11 @@ function render(data) {
     for (const item of data.data || []) {
         if (!item.entity_type || !item.entity_id) continue;
         const tr = document.createElement('tr');
-        for (const value of [item.entity_type,item.title || item.entity_id,item.event_type || item.status || '—']) {
+        for (const value of [moduleLabels[item.entity_type] || item.entity_type,item.title || item.entity_id,item.event_type || item.status || '—']) {
             const td = document.createElement('td'); td.textContent = value; tr.append(td);
         }
         const td = document.createElement('td'), b = document.createElement('button');
-        b.type = 'button'; b.textContent = 'Apri';
+        b.type = 'button'; b.className = 'btn btn-outline'; b.textContent = 'Apri';
         b.addEventListener('click', () => { setKind('items'); el('module').value = item.entity_type; el('entity_id').value = item.entity_id; load(); });
         td.append(b); tr.append(td); body.append(tr);
     }
@@ -191,5 +170,4 @@ if (navigator.modelContext && typeof navigator.modelContext.registerTool === 'fu
 }
 </script>
 @endif
-</body>
-</html>
+@endsection

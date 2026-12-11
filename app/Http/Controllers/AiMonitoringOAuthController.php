@@ -115,8 +115,9 @@ class AiMonitoringOAuthController extends Controller
         $connections = DB::table('ai_monitoring_connections')->where('owner_id', $owner)->whereNull('revoked_at')->where('expires_at', '>', now())->get(['id', 'name', 'scopes', 'policy', 'expires_at']);
         $connections = $connections->filter(fn ($c) => ! array_diff($scopes, json_decode($c->scopes, true)));
         if ($r->isMethod('GET')) {
-            return response()->view('ai-monitoring-consent', ['params' => $p, 'client' => $client, 'connections' => $connections, 'scopes' => $scopes])
-                ->withHeaders(AiMonitoringController::headers())->header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+            $nonce = bin2hex(random_bytes(16));
+            return response()->view('ai-monitoring-consent', ['params' => $p, 'client' => $client, 'connections' => $connections, 'scopes' => $scopes, 'nonce' => $nonce])
+                ->withHeaders(AiMonitoringController::headers())->header('Content-Security-Policy', "default-src 'none'; script-src 'nonce-$nonce'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
         }
         if ($r->input('decision') === 'deny') {
             return $this->callback($p, ['error' => 'access_denied']);

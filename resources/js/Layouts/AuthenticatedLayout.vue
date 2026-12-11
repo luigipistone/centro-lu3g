@@ -366,6 +366,7 @@ const groups = computed(() => {
                 permitted('favorites.index', 'Preferiti', Bookmark, 'favorites.view'),
                 permitted('tools.index', 'Strumenti', Wrench, 'tools.view'),
                 permitted('absences.index', 'Assenze', CalendarX, 'absences.manage'),
+                permitted('monitoring.ai.manage', 'AI Monitoring', WandSparkles),
             ]),
         },
         {
@@ -519,7 +520,8 @@ const groups = computed(() => {
                         {{ group.label }}
                     </div>
                     <div v-show="sidebarCollapsed || isGroupOpen(group)" class="space-y-1">
-                        <Link
+                        <component
+                            :is="name === 'monitoring.ai.manage' ? 'a' : Link"
                             v-for="[name, label, icon] in group.links"
                             :key="name"
                             :href="route(name)"
@@ -528,7 +530,7 @@ const groups = computed(() => {
                         >
                             <component :is="icon" class="h-[18px] w-[18px]" :stroke-width="1.6" />
                             <span v-if="!sidebarCollapsed">{{ label }}</span>
-                        </Link>
+                        </component>
                     </div>
                 </div>
             </div>
@@ -674,7 +676,9 @@ const groups = computed(() => {
                                 {{ group.label }}
                             </div>
                             <div v-show="isGroupOpen(group)" class="space-y-1">
-                                <ResponsiveNavLink
+                                <component
+                                    :is="name === 'monitoring.ai.manage' ? 'a' : ResponsiveNavLink"
+                                    :class="name === 'monitoring.ai.manage' ? 'nav-link' : undefined"
                                     v-for="[name, label] in group.links"
                                     :key="name"
                                     :href="route(name)"
@@ -682,7 +686,7 @@ const groups = computed(() => {
                                     @click="showingNavigationDropdown = false"
                                 >
                                     {{ label }}
-                                </ResponsiveNavLink>
+                                </component>
                             </div>
                         </template>
                     </div>

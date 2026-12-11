@@ -80,7 +80,7 @@ class AiMonitoringTest extends TestCase
         $one = $this->create($a, 'One');
         $two = $this->create($a, 'Two');
         $other = $this->create($b, 'Other');
-        $this->actingAs($a)->get('/monitoring/ai')->assertOk()->assertSee('One')->assertDontSee('Other');
+        $this->actingAs($a)->get('/monitoring/ai')->assertOk()->assertSee('One')->assertDontSee('Other')->assertSee('Navigazione Centro')->assertSee('AI Monitoring');
         $this->post("/monitoring/ai/connections/$other/revoke")->assertNotFound();
         $bad = $this->data();
         $bad['clients'] = [$clients[1]];
@@ -91,6 +91,7 @@ class AiMonitoringTest extends TestCase
         $this->assertDatabaseCount('monitoring_capture_states', 2);
         $cookie = $this->browser($one);
         $this->withCredentials()->withCookie(AiMonitoringAccess::COOKIE, $cookie);
+        $this->get("/monitoring/ai/agents/$one")->assertOk()->assertSee('Navigazione Monitoring')->assertDontSee('Navigazione Centro')->assertDontSee(route('dashboard'));
         $this->getJson("/monitoring/ai/agents/$one/data/snapshot?modules=clients")->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.entity_id', $clients[0])->assertDontSee('PRIVATE_BODY');
         $this->getJson("/monitoring/ai/agents/$two/data/snapshot")->assertUnauthorized();
         $this->getJson("/monitoring/ai/agents/$one/data/items/clients/".$clients[1])->assertNotFound();

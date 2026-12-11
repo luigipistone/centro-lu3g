@@ -1,9 +1,17 @@
-<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Autorizza Centro AI Monitoring</title><style>body{font:16px system-ui;background:#f1f6f7;color:#17303a;margin:24px}main{max-width:720px;margin:auto;background:white;padding:24px;border:1px solid #d3e0e4;border-radius:12px}label{display:block;border:1px solid #ddd;padding:12px;margin:10px 0}button{font:inherit;padding:10px;margin:8px;background:#126970;color:white;border:0;border-radius:7px}code{overflow-wrap:anywhere}</style></head><body><main>
-<h1>Autorizzazione Centro AI Monitoring</h1><p>Il client <strong>{{ $client->name }}</strong> richiede accesso in sola lettura. Verifica che il client e il dominio di ritorno siano quelli previsti. Nessun accesso di scrittura.</p>
-<p>Indirizzo di ritorno: <code>{{ $params['redirect_uri'] }}</code></p><p>Scope richiesti: {{ implode(', ',$scopes) }}</p>
-<form method="post" action="{{ route('monitoring.ai.oauth.authorize') }}">@csrf
-@foreach($params as $key=>$value)<input type="hidden" name="{{ $key }}" value="{{ $value }}">@endforeach
-@forelse($connections as $c)
-<label><input type="radio" name="connection_id" value="{{ $c->id }}"> {{ $c->name }}<br>Moduli: {{ implode(', ',json_decode($c->scopes,true)) }}<br>Ambiti: {{ (json_decode($c->policy,true)['clients']['all']??false)?'Tutti i clienti consentiti':count(json_decode($c->policy,true)['clients']['ids']??[]).' clienti' }} · {{ (json_decode($c->policy,true)['projects']['all']??false)?'Tutti i progetti consentiti':count(json_decode($c->policy,true)['projects']['ids']??[]).' progetti' }}<br>Scade: {{ $c->expires_at }}</label>
-@empty <p>Nessuna connessione compatibile. Creane una nella <a href="{{ route('monitoring.ai.manage') }}">gestione Monitoring</a>.</p> @endforelse
-<button name="decision" value="allow" @disabled($connections->isEmpty())>Autorizza</button><button name="decision" value="deny">Rifiuta</button></form></main></body></html>
+@extends('layouts.monitoring', ['monitoringOwner' => true, 'monitoringTitle' => 'Autorizzazione Centro AI Monitoring'])
+@section('subtitle', 'Consenso privato per un agente AI · accesso in sola lettura')
+@section('content')
+<section class="surface monitoring-card max-w-3xl">
+    <div class="monitoring-row mb-4"><h2 class="text-xl font-bold text-gray-950">Richiesta di autorizzazione</h2><span class="monitoring-pill">Sola lettura</span></div>
+    <p class="monitoring-muted text-sm mb-4">Il client <strong>{{ $client->name }}</strong> richiede accesso in sola lettura. Verifica client e dominio di ritorno prima di autorizzare. Nessun accesso di scrittura.</p>
+    <div class="monitoring-panel mb-4"><div class="monitoring-muted text-xs">Indirizzo di ritorno</div><code class="monitoring-code">{{ $params['redirect_uri'] }}</code><div class="monitoring-muted text-xs mt-3">Scope richiesti</div><code class="monitoring-code">{{ implode(', ',$scopes) }}</code></div>
+    <form method="post" action="{{ route('monitoring.ai.oauth.authorize') }}" class="monitoring-stack">@csrf
+        @foreach($params as $key=>$value)<input type="hidden" name="{{ $key }}" value="{{ $value }}">@endforeach
+        <h3 class="font-semibold">Scegli la connessione da autorizzare</h3>
+        @forelse($connections as $c)
+        <label class="monitoring-panel flex gap-3 cursor-pointer"><input type="radio" name="connection_id" value="{{ $c->id }}" class="mt-1" required><span class="min-w-0"><strong>{{ $c->name }}</strong><span class="block monitoring-muted text-xs mt-1 break-words">Moduli: {{ implode(', ',json_decode($c->scopes,true)) }}</span><span class="block text-sm mt-2">Ambiti: {{ (json_decode($c->policy,true)['clients']['all']??false)?'Tutti i clienti consentiti':count(json_decode($c->policy,true)['clients']['ids']??[]).' clienti' }} · {{ (json_decode($c->policy,true)['projects']['all']??false)?'Tutti i progetti consentiti':count(json_decode($c->policy,true)['projects']['ids']??[]).' progetti' }}</span><span class="block monitoring-muted text-xs mt-1">Scade: {{ $c->expires_at }}</span></span></label>
+        @empty <p class="monitoring-muted text-sm">Nessuna connessione compatibile. Creane una nella <a class="font-semibold underline" href="{{ route('monitoring.ai.manage') }}">gestione Monitoring</a>.</p> @endforelse
+        <div class="monitoring-actions"><button class="btn btn-primary" name="decision" value="allow" @disabled($connections->isEmpty())>Autorizza</button><button class="btn btn-outline" name="decision" value="deny" formnovalidate>Rifiuta</button></div>
+    </form>
+</section>
+@endsection
