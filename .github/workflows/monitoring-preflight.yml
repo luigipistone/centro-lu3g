@@ -224,13 +224,6 @@ jobs:
               rm -rf -- "$work"
             }
             trap cleanup EXIT
-            setup=$(command -v mariadb-install-db || command -v mysql_install_db || true)
-            server=$(command -v mariadbd || command -v mysqld || true)
-            client=$(command -v mariadb || command -v mysql || true)
-            if [ -z "$setup" ] || [ -z "$server" ] || [ -z "$client" ]; then
-              echo 'BACKUP_GATE_STOP: isolated restore binaries unavailable'
-              exit 10
-            fi
             php=/opt/plesk/php/8.3/bin/php
             "$php" -d display_errors=0 -d log_errors=0 -f /dev/stdin -- "$work" <<'PHP'
             <?php
@@ -269,6 +262,23 @@ jobs:
                 exit(12);
             }
             PHP
+            pick_binary() {
+              for dir in /usr/bin /usr/sbin /usr/local/bin /usr/local/sbin /usr/libexec /opt/plesk/mysql/bin /opt/plesk/mysql/sbin; do
+                for name in "$@"; do
+                  if [ -x "$dir/$name" ]; then printf '%s\n' "$dir/$name"; return 0; fi
+                done
+              done
+              for name in "$@"; do if command -v "$name"; then return 0; fi; done
+              return 1
+            }
+            setup=$(pick_binary mariadb-install-db mysql_install_db || true)
+            server=$(pick_binary mariadbd mysqld || true)
+            client=$(pick_binary mariadb mysql || true)
+            if [ -z "$setup" ] || [ -z "$server" ] || [ -z "$client" ]; then
+              echo "RESTORE_COMPONENTS installer=${setup:+available} server=${server:+available} client=${client:+available}"
+              echo 'BACKUP_GATE_STOP: isolated restore binaries unavailable'
+              exit 10
+            fi
             mkdir "$work/data"
             if ! "$setup" --no-defaults --datadir="$work/data" --auth-root-authentication-method=normal --skip-test-db >"$work/init.log" 2>&1; then
               echo 'BACKUP_GATE_STOP: isolated MariaDB initialization failed'
