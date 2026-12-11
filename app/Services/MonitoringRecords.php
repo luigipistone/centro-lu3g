@@ -127,15 +127,6 @@ class MonitoringRecords
             $result['title'] = 'Documento aziendale';
             $result['status'] = $row->read_at ? 'read' : 'unread';
         }
-        if ($module === 'password_summary') {
-            $items = DB::table('password_items')->where('created_by', $user)
-                ->whereIn('password_vault_id', DB::table('password_vaults')->where('created_by', $user)->whereRaw('LOWER(name) != ?', ['amministrazione'])->select('id'))
-                ->where(fn ($q) => $q->whereNull('client_id')->orWhereIn('client_id', (clone $visibleClients)->select('id')))
-                ->where(fn ($q) => $q->whereNull('project_id')->orWhereIn('project_id', $this->access->constrain(DB::table('projects'), $connection, 'projects', 'id')->whereIn('client_id', (clone $visibleClients)->select('id'))->select('id')));
-            if (!$this->access->allows($connection, 'users', $user)) $items->whereRaw('1 = 0');
-            // Aggregate declared rotation status only; no credential values, hashes, IDs or URLs.
-            return DB::query()->fromSub($items->selectRaw('? as id, COUNT(*) as total, COALESCE(SUM(CASE WHEN credential_status = ? THEN 1 ELSE 0 END), 0) as rotation_due, MAX(updated_at) as updated_at', [$user, 'rotation_due']), 'summary');
-        }
         if ($module === 'calendar') {
             $details['source'] = $row->google_event_id ? 'google_calendar' : ($row->teamleader_meeting_id ? 'teamleader' : 'centro');
             $details['starts_at'] = $row->google_starts_at ?? $row->teamleader_starts_at;

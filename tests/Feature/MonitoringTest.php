@@ -260,4 +260,18 @@ class MonitoringTest extends TestCase
         $this->assertSame($original, config('mail'));
     }
 
+    public function test_password_summary_serializes_and_captures_only_aggregate_metadata(): void
+    {
+        $user = User::factory()->create(['email' => MonitoringAccess::EMAIL]);
+        DB::table('user_roles')->insert(['id' => (string) Str::uuid(), 'user_id' => $user->id, 'role' => 'superadmin']);
+        $connection = ApiConnection::create(['name' => 'Dotta summary', 'kind' => 'general', 'created_by' => $user->id, 'expires_at' => now()->addDay(), 'scopes' => ['monitoring:read','monitoring:password_summary:read'], 'access_policy' => ['clients' => ['all' => true], 'projects' => ['all' => true], 'users' => ['ids' => [$user->id]]]]);
+        $token = $connection->createToken('Dotta', $connection->scopes, $connection->expires_at);
+        $response = $this->withToken($token->plainTextToken)->getJson('/api/v1/monitoring/snapshot?modules=password_summary')->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.title', 'Riepilogo rotazioni dichiarate');
+        $this->assertEquals(0, $response->json('data.0.details.total'));
+        $this->assertEquals(0, $response->json('data.0.details.rotation_due'));
+        $this->assertEqualsCanonicalizing(['id','total','rotation_due','updated_at'],array_keys($response->json('data.0.details')));
+        $this->artisan('monitoring:capture')->assertSuccessful();
+        $this->assertDatabaseHas('monitoring_records',['connection_id'=>$connection->id,'module'=>'password_summary','entity_id'=>$user->id]);
+    }
+
 }
