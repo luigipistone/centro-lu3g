@@ -1,4 +1,4 @@
-name: AI Monitoring preflight
+name: AI Monitoring dotta-scopes
 on:
   push:
     branches: [monitoring-controlled-preflight-20261211]
@@ -12,7 +12,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - name: Check Monitoring preflight
+      - name: Check Monitoring dotta-scopes
         uses: appleboy/ssh-action@v1.2.2
         with:
           host: ${{ secrets.PLESK_HOST }}
@@ -23,7 +23,7 @@ jobs:
           script: |
             set -eu
             cd /var/www/vhosts/lu3g.com/centro.lu3g.com
-            test "$(git -C /var/www/vhosts/lu3g.com/git/centro-lu3g rev-parse HEAD)" = 0dc73f8def8f24a61d8f735249728badbc9e73f7
+            test "$(git -C /var/www/vhosts/lu3g.com/git/centro-lu3g rev-parse HEAD)" = cfb5430825a1b3d0e7fecccc97e97935cd322c12
             /opt/plesk/php/8.3/bin/php -d display_errors=0 -d log_errors=0 <<'PHP'
             <?php
             require "vendor/autoload.php";
@@ -34,6 +34,46 @@ jobs:
             if ($pending || config("monitoring.email.enabled") || !config("monitoring.capture.enabled")) exit(1);
             $c=app(App\Services\MonitoringDottaAccess::class)->connection();
             if (!$c || in_array("monitoring:drive:read",$c->scopes,true)) exit(2);
-            echo "CHECK_OK_NO_PENDING_EMAIL_OFF_DRIVE_OFF\n";
-            } catch(Throwable $e){exit(3);}
+            $check=function($ok){if(!$ok)throw new RuntimeException;};
+            $check(Illuminate\Support\Facades\Http::withoutRedirecting()->timeout(12)->get('https://centro.lu3g.com/public/monitoring/dotta')->ok());
+            $check($c->enabled());
+            $uid=App\Services\MonitoringAccess::referenceUser($c);
+            $editor=DB::table('user_roles')->join('users','users.id','=','user_roles.user_id')->where('role','editor')->where('users.account_status','active')->whereExists(fn($q)=>$q->from('project_followers')->whereColumn('project_followers.user_id','users.id'))->value('users.id');
+            $check($editor && App\Services\MonitoringAccess::role($editor)==='editor');
+            $ctx=new App\Models\AiMonitoringContext(['created_by'=>$editor,'kind'=>'general','scopes'=>['monitoring:read','monitoring:clients:read','monitoring:unlinked_requests:read'],'access_policy'=>['clients'=>['all'=>true],'projects'=>['all'=>true],'users'=>['ids'=>[$editor]]]]);
+            $allowed=App\Services\MonitoringAccess::allowedModules($ctx,$editor);
+            $check(in_array('clients',$allowed) && !in_array('unlinked_requests',$allowed));
+            $ids=DB::table('projects')->join('project_followers','projects.id','=','project_followers.project_id')->where('project_followers.user_id',$editor)->whereNotNull('projects.client_id')->pluck('projects.client_id')->unique()->values()->all();
+            $q=app(App\Services\MonitoringRecords::class)->query($ctx,'clients');
+            $check($ids && DB::table('clients')->whereNotIn('id',$ids)->exists() && (clone $q)->exists() && !(clone $q)->whereNotIn('id',$ids)->exists());
+            $ctx->access_policy=['clients'=>['ids'=>[]],'projects'=>['all'=>true]];
+            $check(!app(App\Services\MonitoringRecords::class)->query($ctx,'clients')->exists());
+            DB::beginTransaction();
+            $locked=App\Models\ApiConnection::whereKey($c->id)->lockForUpdate()->firstOrFail();
+            $check($locked->scopes===$c->scopes && $locked->enabled());
+            $modules=['ongoing','subtasks','unlinked_requests'];
+            $scopes=array_values(array_unique(array_merge($c->scopes,array_map(fn($m)=>"monitoring:$m:read",$modules))));
+            DB::table($c->getTable())->where('id',$c->id)->update(['scopes'=>json_encode($scopes,JSON_THROW_ON_ERROR)]);
+            $c->refresh();
+            $check($c->scopes===$scopes && !array_diff($modules,App\Services\MonitoringAccess::allowedModules($c,$uid)));
+            $access=app(App\Services\MonitoringDottaAccess::class);
+            $check($access->rememberIdentity()!==null);
+            $session=bin2hex(random_bytes(32));
+            Cache::setDefaultDriver('array');
+            Cache::put('monitoring:dotta:'.hash('sha256',$session),['connection_id'=>$c->id,'version'=>$access->credential()['version'],'fingerprint'=>App\Services\MonitoringCapture::fingerprint($c,$uid),'expires'=>time()+60],60);
+            foreach([...$modules,'drive'] as $m){
+            $r=Illuminate\Http\Request::create('https://centro.lu3g.com/monitoring/dotta/data/snapshot','GET',['modules'=>$m,'limit'=>'1'],[App\Services\MonitoringDottaAccess::COOKIE=>$session]);
+            $route=app('router')->getRoutes()->getByName('monitoring.dotta.data.list');
+            $check($route && !array_diff($route->methods(),['GET','HEAD']));
+            $r->setRouteResolver(fn()=>$route);
+            $response=app(App\Http\Controllers\MonitoringDottaController::class)->data($r,app(App\Http\Controllers\MonitoringController::class),'snapshot');
+            $check($response->status()===($m==='drive'?403:200));
+            if($m!=='drive'){
+            $data=$response->getData(true)['data'];
+            $check(is_array($data) && count($data)<=1 && (!$data || $data[0]['entity_type']===$m));
+            }
+            }
+            DB::commit();
+            echo "DOTTA_READ_ONLY_OK_EDITOR_ISOLATED\n";
+            } catch(Throwable $e){if(DB::transactionLevel()) DB::rollBack();exit(3);}
             PHP
