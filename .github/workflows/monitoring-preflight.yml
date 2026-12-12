@@ -1,4 +1,4 @@
-name: Verify deployed AI Monitoring expiration candidate
+name: AI Monitoring preflight
 on:
   push:
     branches: [monitoring-controlled-preflight-20261211]
@@ -12,7 +12,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - name: Verify ordinary APIs, legacy access, browser and OAuth
+      - name: Check Monitoring preflight
         uses: appleboy/ssh-action@v1.2.2
         with:
           host: ${{ secrets.PLESK_HOST }}
@@ -23,116 +23,17 @@ jobs:
           script: |
             set -eu
             cd /var/www/vhosts/lu3g.com/centro.lu3g.com
-            test "$(git -C /var/www/vhosts/lu3g.com/git/centro-lu3g rev-parse HEAD)" = 4088d6a6127cc1500581c4be8bf8feb6fb728304
+            test "$(git -C /var/www/vhosts/lu3g.com/git/centro-lu3g rev-parse HEAD)" = 0dc73f8def8f24a61d8f735249728badbc9e73f7
             /opt/plesk/php/8.3/bin/php -d display_errors=0 -d log_errors=0 <<'PHP'
             <?php
-            use App\Http\Controllers\{AiMonitoringController,AiMonitoringMcpController,AiMonitoringOAuthController,IntegrationApiController,MonitoringController};
-            use App\Services\{AiMonitoringAccess,MonitoringAccess,MonitoringDottaAccess};
-            use Illuminate\Http\Request;
-            use Illuminate\Support\Facades\DB;
-            use Illuminate\Validation\ValidationException;
-
-            $stage = 'bootstrap';
+            require "vendor/autoload.php";
+            $app=require "bootstrap/app.php";
+            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
             try {
-                require getcwd().'/vendor/autoload.php';
-                $app = require getcwd().'/bootstrap/app.php';
-                $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-                $base = 'https://centro.lu3g.com';
-                $ensure = static function (bool $ok): void { if (!$ok) throw new RuntimeException(); };
-                $monitor = app(MonitoringController::class);
-                $dotta = app(MonitoringDottaAccess::class);
-                $legacy = $dotta->connection();
-                $stage = 'Dotta and ordinary API';
-                $ensure($legacy && $legacy->enabled() && $dotta->rememberIdentity() !== null);
-                $r = Request::create($base.'/api/v1/monitoring/health');
-                $r->attributes->set('api_connection', $legacy);
-                $r->attributes->set('api_token', new Laravel\Sanctum\PersonalAccessToken(['abilities'=>$legacy->scopes, 'expires_at'=>now()->addMinute()]));
-                DB::statement('SET TRANSACTION READ ONLY');
-                DB::beginTransaction();
-                try {
-                    $health = $monitor->health($r);
-                    $ensure($health->getStatusCode() === 200 && is_array($health->getData(true)['data'] ?? null));
-                    $ensure(app(IntegrationApiController::class)->me($r)->getStatusCode() === 200);
-                } finally {
-                    DB::rollBack();
-                }
-                echo 'LEGACY_OK: active private identity, scoped Monitoring API and ordinary API handler'.PHP_EOL;
-                $stage = 'test grants';
-                $access = app(AiMonitoringAccess::class);
-                DB::beginTransaction();
-                try {
-                    $context = null;
-                    foreach (DB::table('ai_monitoring_connections')->whereNull('revoked_at')->where('expires_at', '>', now())->get() as $row) {
-                        $context = $access->effective($row);
-                        if ($context) break;
-                    }
-                    $existing = $context !== null;
-                    $owner = $context?->created_by ?? $legacy->created_by;
-                    $modules = MonitoringAccess::allowedModules($access->ownerContext($owner), $owner);
-                    $ensure((bool) $modules);
-                    $data = ['name'=>'Transient deployment verification', 'modules'=>[reset($modules)], 'expires_at'=>now()->addDay()->toDateString()];
-                    $stage = 'server rejects no expiration';
-                    try {
-                        $access->createOrUpdate($owner, $data + ['expiration_mode'=>'never']);
-                        throw new RuntimeException();
-                    } catch (ValidationException $e) {
-                        $ensure(isset($e->errors()['expiration_mode']));
-                    }
-                    if (!$context) {
-                        $id = $access->createOrUpdate($owner, $data);
-                        $context = $access->effective($access->connection($id));
-                    }
-                    $ensure($context !== null);
-                    $stage = 'browser';
-                    $cookie = $access->issue($context, 'browser', 10, context: ['last_seen'=>now()->timestamp]);
-                    $path = '/monitoring/ai/agents/'.$context->id.'/data/health';
-                    $browser = Request::create($base.$path, 'GET', [], [AiMonitoringAccess::COOKIE=>$cookie]);
-                    $route = new Illuminate\Routing\Route('GET', 'monitoring/ai/agents/{connection}/data/health', []);
-                    $route->name('monitoring.ai.data.list');
-                    $route->bind($browser);
-                    $browser->setRouteResolver(static fn () => $route);
-                    $browserStatus = app(AiMonitoringController::class)->data($browser, $monitor, $context->id, 'health')->getStatusCode();
-                    echo "BROWSER_HTTP=$browserStatus".PHP_EOL;
-                    $ensure($browserStatus === 200);
-                    $stage = 'OAuth refresh and MCP';
-                    $oauth = app(AiMonitoringOAuthController::class);
-                    $resource = route('monitoring.ai.mcp');
-                    $registered = $oauth->register(Request::create($base.'/monitoring/ai/oauth/register', 'POST', ['redirect_uris'=>['http://127.0.0.1:8765/callback']]));
-                    $ensure($registered->getStatusCode() === 201);
-                    $client = $registered->getData(true)['client_id'];
-                    $refresh = $access->issue($context, 'refresh', 20, $client, context: [
-                        'scopes'=>['monitoring:read'], 'resource'=>$resource, 'deadline'=>now()->addMinutes(20)->timestamp,
-                    ]);
-                    $token = $oauth->token(Request::create($base.'/monitoring/ai/oauth/token', 'POST', [
-                        'client_id'=>$client,'grant_type'=>'refresh_token','refresh_token'=>$refresh,'resource'=>$resource,
-                    ]));
-                    $ensure($token->getStatusCode() === 200 && $token->getData(true)['refresh_token'] !== $refresh);
-                    $mcp = Request::create($base.'/monitoring/ai/mcp', 'POST', [], [], [], [
-                        'CONTENT_TYPE'=>'application/json','HTTP_AUTHORIZATION'=>'Bearer '.$token->getData(true)['access_token'],
-                    ], '{"jsonrpc":"2.0","id":1,"method":"tools/list"}');
-                    $response = app(AiMonitoringMcpController::class)->handle($mcp, $monitor);
-                    $ensure($response->getStatusCode() === 200 && count($response->getData(true)['result']['tools'] ?? []) === 4);
-                } finally {
-                    DB::rollBack();
-                }
-                echo 'ACCESS_OK: browser health and OAuth refresh plus four MCP tools; test grants rolled back; existing connection='.($existing ? 'yes' : 'no active connection; transient dated fixture').PHP_EOL;
-                echo 'SERVER_REJECTS_NO_EXPIRATION'.PHP_EOL;
-                $stage = 'automatic capture';
-                $checkFrom = Carbon\Carbon::parse('2026-12-11T21:16:00Z');
-                $deadline = microtime(true) + 320;
-                do {
-                    $last = DB::table('monitoring_capture_states')->where('connection_id',$legacy->id)->value('last_success_at');
-                    $error = DB::table('monitoring_capture_attempts')->where('connection_id',$legacy->id)->value('error_code');
-                    $ensure(!$error);
-                    if ($last && Carbon\Carbon::parse($last)->gte($checkFrom)) {
-                        echo 'POLLING_OK: recent automatic Dotta acquisition; no manual capture'.PHP_EOL;
-                        exit(0);
-                    }
-                    sleep(10);
-                } while (microtime(true) < $deadline);
-                throw new RuntimeException();
-            } catch (Throwable) {
-                echo "VERIFY_STOP: $stage".PHP_EOL;
-                exit(30);
-            }
+            $pending=array_diff(array_keys(app("migrator")->getMigrationFiles(database_path("migrations"))),DB::table("migrations")->pluck("migration")->all());
+            if ($pending || config("monitoring.email.enabled") || !config("monitoring.capture.enabled")) exit(1);
+            $c=app(App\Services\MonitoringDottaAccess::class)->connection();
+            if (!$c || in_array("monitoring:drive:read",$c->scopes,true)) exit(2);
+            echo "CHECK_OK_NO_PENDING_EMAIL_OFF_DRIVE_OFF\n";
+            } catch(Throwable $e){exit(3);}
             PHP
