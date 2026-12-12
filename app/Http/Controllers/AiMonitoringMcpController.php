@@ -35,12 +35,13 @@ class AiMonitoringMcpController extends Controller
         $limit = ['type' => 'integer', 'minimum' => 1, 'maximum' => 100];
         $cursor = ['type' => 'string'];
         $snapshot = ['q' => ['type' => 'string'], 'modules' => $modules, 'limit' => $limit, 'cursor' => $cursor];
-        foreach (['from', 'to', 'status', 'priority', 'client_id', 'project_id', 'updated_since'] as $field) {
+        foreach (['person', 'period', 'task_id', 'parent_id', 'from', 'to', 'status', 'priority', 'client_id', 'project_id', 'updated_since'] as $field) {
             $snapshot[$field] = ['type' => 'string'];
         }
         foreach (['assigned_to_me', 'followed_by_me'] as $field) {
             $snapshot[$field] = ['type' => 'boolean'];
         }
+        $snapshot['period'] = ['type'=>'string', 'enum'=>['active','due'], 'description'=>'Scheduled overlap or due date. Only records already created.'];
         $defs = [
             'centro_monitoring_snapshot' => ['Read paginated authorized records', $snapshot, []],
             'centro_monitoring_events' => ['Read incremental authorized events', ['modules' => $modules, 'limit' => $limit, 'cursor' => $cursor], []],

@@ -18,7 +18,7 @@ class MonitoringRecords
         abort_unless($role && app(RolePermissionService::class)->allows($role, MonitoringAccess::PERMISSIONS[$module]), 403);
         $memberProjects = $this->access->constrain(DB::table('project_followers')->where('user_id', $user), $connection, 'projects', 'project_id')->select('project_id');
         $visibleClients = $this->access->constrain(DB::table('clients'), $connection, 'clients', 'id');
-        if ($role !== 'superadmin') {
+        if ($role !== 'superadmin' && $module !== 'ongoing') {
             $visibleClients->whereIn('id', DB::table('projects')->whereIn('id', $memberProjects)->select('client_id'));
         }
         if (in_array($module, ['documents', 'airmail', 'video', 'smtp', 'smtp_tests', 'testing_sites', 'requests', 'notifications'], true) && !$this->access->allows($connection, 'users', $user)) {
@@ -70,19 +70,92 @@ class MonitoringRecords
         if ($module === 'figma') return DB::table('figma_design_systems')->whereIn('project_id', (clone $projects)->select('id'))->select('id', 'project_id', 'status', 'analyzed_at', 'applied_at', 'updated_at');
         if ($module === 'ai_agency') return DB::table('ai_agency_runs')->whereIn('project_id', $projects->select('id'))->select('id', 'project_id', 'status', 'approved_at', 'created_at', 'updated_at');
         if ($module === 'projects') return $projects->select('id', 'name', 'client_id', 'status', 'updated_at');
-        $tasks = DB::table('tasks')->whereIn('project_id', $projects->select('id'))->where(fn ($q) => $q->whereNull('service_id')->orWhereNotIn('service_id', $advertising))->where(fn ($q) => $q->whereNull('client_id')->orWhereIn('client_id', $clients));
-        if ($role !== 'superadmin') $tasks->where(fn ($q) => $q->whereIn('id', DB::table('task_assignees')->where('user_id', $user)->select('task_id'))->orWhereIn('id', DB::table('task_followers')->where('user_id', $user)->select('task_id')))->whereNull('parent_task_id');
-        // Do not expose children whose parent is outside the same authorized project.
-        $tasks->where(fn ($q) => $q->whereNull('parent_task_id')->orWhereExists(fn ($p) => $p->selectRaw('1')->from('tasks as parent')->whereColumn('parent.id', 'tasks.parent_task_id')->whereColumn('parent.project_id', 'tasks.project_id')->whereNull('parent.parent_task_id')->where(fn ($a) => $a->whereNull('parent.service_id')->orWhereNotIn('parent.service_id', $advertising))->where(fn ($c) => $c->whereNull('parent.client_id')->orWhereIn('parent.client_id', $clients))));
+        if ($module === 'drive') {
+            $allowed = MonitoringAccess::allowedModules($connection, $user);
+            $root = app(GoogleDriveStorage::class)->root();
+            $files = DB::table('drive_attachments')->where('drive_id', $root)
+                ->whereRaw($root === '' ? '1 = 0' : '1 = 1')
+                ->where(function ($target) use ($allowed, $connection) {
+                    $target->whereRaw('1 = 0');
+                    if (in_array('projects', $allowed, true)) {
+                        $target->orWhere(fn ($q) => $q->whereNull('task_id')
+                            ->whereIn('project_id', $this->query($connection, 'projects')->select('id')));
+                    }
+                    foreach (array_intersect(['tasks','ongoing','subtasks'], $allowed) as $type) {
+                        $target->orWhere(fn ($q) => $q->whereNull('project_id')
+                            ->whereIn('task_id', $this->query($connection, $type)->select('id')));
+                    }
+                });
+            return $files->select('id','name','size','project_id','task_id','created_at','updated_at');
+        }
+
+        $tasks = DB::table('tasks')
+            ->where(fn ($q) => $q->whereNull('service_id')->orWhereNotIn('service_id', $advertising))
+            ->where(fn ($q) => $q->whereNull('client_id')->orWhereIn('client_id', $clients));
+        $participants = function ($query, $column) use ($user) {
+            $query->whereIn($column, DB::table('task_assignees')->where('user_id', $user)->select('task_id'))
+                ->orWhereIn($column, DB::table('task_followers')->where('user_id', $user)->select('task_id'));
+        };
+        if ($module === 'ongoing') {
+            $tasks->whereNull('project_id')->whereNull('parent_task_id')->where('task_type', 'ongoing')
+                ->where(fn ($q) => $participants($q, 'id'));
+            // A restricted project list never implies permission on unbound work.
+            if (!($connection->access_policy['projects']['all'] ?? false)) $tasks->whereRaw('1 = 0');
+            if (!($connection->access_policy['clients']['all'] ?? false)) $tasks->whereNotNull('client_id');
+        } else {
+            $projectTask = function ($q) use ($projects, $advertising, $clients) {
+                $q->whereIn('project_id', (clone $projects)->select('id'))
+                    ->where(fn ($q) => $q->whereNull('parent_task_id')->orWhereExists(fn ($p) => $p
+                        ->selectRaw('1')->from('tasks as parent')->whereColumn('parent.id', 'tasks.parent_task_id')
+                        ->whereColumn('parent.project_id', 'tasks.project_id')->whereNull('parent.parent_task_id')
+                        ->where(fn ($a) => $a->whereNull('parent.service_id')->orWhereNotIn('parent.service_id', $advertising))
+                        ->where(fn ($a) => $a->whereNull('parent.client_id')->orWhereIn('parent.client_id', $clients))));
+            };
+            if ($module === 'subtasks') {
+                $allowed = MonitoringAccess::allowedModules($connection, $user);
+                $tasks->whereNotNull('parent_task_id')->where(function ($q) use ($participants, $projectTask, $role, $allowed, $connection) {
+                    $q->whereRaw('1 = 0');
+                    // Project children already included in the superadmin tasks list.
+                    if ($role !== 'superadmin' && in_array('tasks', $allowed, true)) {
+                        $q->orWhere(fn ($child) => $child->where($projectTask)->where(function ($member) use ($participants) {
+                            $member->where(fn ($direct) => $participants($direct, 'id'))
+                                ->orWhere(fn ($parent) => $participants($parent, 'parent_task_id'));
+                        }));
+                    }
+                    if (in_array('ongoing', $allowed, true)) {
+                        $parents = $this->query($connection, 'ongoing')->select('id');
+                        $q->orWhere(fn ($child) => $child->whereNull('project_id')->whereIn('parent_task_id', $parents));
+                    }
+                });
+            } else {
+                $tasks->where($projectTask);
+                if ($role !== 'superadmin') {
+                    $tasks->where(fn ($q) => $participants($q, 'id'))->whereNull('parent_task_id');
+                }
+            }
+        }
         if ($module === 'services') return DB::table('services')->whereNotIn(DB::raw('UPPER(name)'), ['ADV', 'ADS', 'ADVERTISING', 'GOOGLE ADS', 'META ADS'])->whereIn('id', DB::table('client_services')->whereIn('client_id', $clients)->select('service_id'))->select('id', 'name', 'active', 'updated_at');
         if ($module === 'comments') return $this->access->constrain(DB::table('task_comments')->when($role !== 'superadmin', fn ($q) => $q->where('user_id', $user))->whereIn('task_id', $tasks->select('id')), $connection, 'users', 'user_id')->select('id', 'task_id', 'user_id', 'created_at', 'updated_at');
         if ($module === 'notifications') {
             $userId = MonitoringAccess::referenceUser($connection);
             return $this->access->constrain(DB::table('notifications')->where('user_id', $userId)->whereIn('task_id', $tasks->select('id')), $connection, 'users', 'user_id')->select('id', 'task_id', 'user_id', 'type', 'read', 'created_at', 'updated_at');
         }
-        if ($module === 'requests') {
+        if (in_array($module, ['requests', 'unlinked_requests'], true)) {
             $userId = MonitoringAccess::referenceUser($connection);
-            $q = DB::table('mail_requests')->whereIn('connection_id', DB::table('gmail_connections')->where('user_id', $userId)->select('id'))->whereIn('suggested_client_id', $clients)->whereIn('suggested_project_id', $projects->select('id'))->where(fn ($q) => $q->whereNull('task_id')->orWhereIn('task_id', $tasks->select('id')));
+            $q = DB::table('mail_requests')->whereIn('connection_id', DB::table('gmail_connections')->where('user_id', $userId)->select('id'))
+                ->where(fn ($q) => $q->whereNull('task_id')->orWhereIn('task_id', $tasks->select('id')));
+            if ($module === 'unlinked_requests') {
+                $q->where(fn ($q) => $q->whereNull('suggested_client_id')->orWhereNull('suggested_project_id'));
+                foreach (['clients'=>'suggested_client_id','projects'=>'suggested_project_id'] as $scope => $column) {
+                    $ids = $scope === 'clients' ? $clients : (clone $projects)->select('id');
+                    $q->where(function ($q) use ($ids, $column, $scope, $connection) {
+                        $q->whereIn($column, $ids);
+                        if ($connection->access_policy[$scope]['all'] ?? false) $q->orWhereNull($column);
+                    });
+                }
+            } else {
+                $q->whereIn('suggested_client_id', $clients)->whereIn('suggested_project_id', $projects->select('id'));
+            }
             if (!app(RolePermissionService::class)->allows($role, 'tasks.view')) $q->whereNull('task_id');
             return $q->select('id', 'subject', 'status', 'suggested_client_id as client_id', 'suggested_project_id as project_id', 'task_id', 'thread_id', 'has_updates', 'created_at', 'updated_at');
         }
@@ -98,8 +171,9 @@ class MonitoringRecords
             'clients' => ['id', 'name', 'legal_name', 'vat_number'],
             'projects', 'services', 'holidays', 'licenses', 'project_files', 'project_sections', 'team_directory' => ['id', 'name'],
             'client_contacts' => ['id', 'first_name', 'last_name'],
-            'tasks', 'calendar', 'documents' => ['id', 'title'],
-            'requests' => ['id', 'subject'],
+            'tasks', 'ongoing', 'subtasks', 'calendar', 'documents' => ['id', 'title'],
+            'requests', 'unlinked_requests' => ['id', 'subject'],
+            'drive' => ['id','name'],
             default => ['id'],
         };
         // Apply the same accent-insensitive matching as the ordinary client list.
@@ -121,6 +195,21 @@ class MonitoringRecords
             ]);
             $result['details'] += (array) $profile;
         }
+        if ($module === 'editorial') {
+            $result['details']['service'] = DB::table('services')->where('id', $row->service_id)->value('name');
+            if (in_array('tasks', MonitoringAccess::allowedModules($connection, $user), true)) {
+                $last = $this->query($connection, 'tasks')->where('client_id', $row->client_id)
+                    ->where('service_id', $row->service_id)->where('status', 'done')
+                    ->latest('updated_at')->first();
+                $result['details']['last_task_id'] = $last?->id;
+                $result['details']['last_task_title'] = $last?->title;
+                $result['details']['last_task_updated_at'] = $last?->updated_at;
+            }
+            $owner = DB::table('client_service_updates')->where('id', $row->id)->value('responsible_user_id');
+            if ($owner && $this->access->allows($connection, 'users', $owner)) {
+                $result['details']['responsible'] = DB::table('users')->where('id', $owner)->value('name');
+            }
+        }
         if ($module === 'inventory') {
             $result['details'] += (array) DB::table('inventory_items')->where('id', $row->item_id)->first(['brand','model','model_year']);
         }
@@ -130,7 +219,12 @@ class MonitoringRecords
         if ($module === 'client_contacts') {
             $result['details'] += (array) DB::table('client_contacts')->where('id', $row->id)->first(['email', 'phone']);
         }
-        if (in_array($module, ['tasks', 'calendar'], true)) {
+        if (in_array($module, ['tasks', 'calendar', 'ongoing', 'subtasks'], true)) {
+            if ($row->recurring_enabled) {
+                $result['details'] += (array) DB::table('tasks')->where('id', $row->id)
+                    ->first(['recurring_mode', 'recurring_weekday', 'recurring_month_day']);
+                $result['details']['occurrences'] = 'Solo task creati. Collegamento alla serie non disponibile in Monitoring.';
+            }
             foreach (['assignees', 'followers'] as $relation) {
                 $result['details'][$relation.'_names'] = DB::table('users')
                     ->whereIn('id', $result['details'][$relation])->orderBy('name')->pluck('name')->all();
@@ -148,7 +242,7 @@ class MonitoringRecords
             $details['website'] = is_array($parts) && in_array($parts['scheme'] ?? '', ['http', 'https'], true) && isset($parts['host']) && !isset($parts['user']) && !isset($parts['pass']) ? $parts['scheme'].'://'.$parts['host'] : null;
         }
         $result = ['entity_type' => $module, 'entity_id' => $row->id, 'title' => $row->title ?? $row->name ?? $row->subject ?? null, 'client_id' => $row->client_id ?? null, 'project_id' => $row->project_id ?? null, 'status' => $row->status ?? (isset($row->active) ? ($row->active ? 'active' : 'archived') : null), 'priority' => $row->priority ?? null, 'due_at' => null, 'assigned_to_me' => null, 'followed_by_me' => null, 'blocked' => null, 'blocker_reason' => null, 'last_activity_at' => isset($row->updated_at) ? Carbon::parse($row->updated_at, 'Europe/Rome')->toIso8601String() : null];
-        if (in_array($module, ['tasks', 'calendar'])) {
+        if (in_array($module, ['tasks', 'calendar', 'ongoing', 'subtasks'])) {
             foreach (['assignees', 'followers'] as $relation) {
                 $ids = $loaded !== null ? ($loaded[$relation] ?? []) : $this->access->constrain(DB::table('task_'.$relation)->where('task_id', $row->id)->when(MonitoringAccess::role($userId) !== 'superadmin', fn ($q) => $q->where('user_id', $userId)), $connection, 'users', 'user_id')->orderBy('user_id')->pluck('user_id')->all();
                 $details[$relation] = $ids;

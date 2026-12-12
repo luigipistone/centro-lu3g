@@ -145,6 +145,52 @@ class AiMonitoringTest extends TestCase
             ->assertJsonMissingPath('data.0.details.email')->assertJsonMissingPath('data.0.details.password');
     }
 
+    public function test_extended_operational_reads_require_scope_and_participation(): void
+    {
+        [$owner, $other, $clients, $projects] = $this->fixture();
+        DB::table('role_permissions')->where('role', 'editor')->where('permission', 'tools.view')->update(['allowed'=>true]);
+        $uuid = fn () => (string) Str::uuid();
+        $ongoing = $uuid();
+        $parent = $uuid();
+        $child = $uuid();
+        $hidden = $uuid();
+        DB::table('tasks')->insert([
+            'id'=>$ongoing, 'title'=>'Presidio', 'task_type'=>'ongoing', 'start_date'=>'2026-12-10',
+            'due_date'=>'2027-01-20', 'recurring_enabled'=>true, 'recurring_mode'=>'fixed',
+            'recurring_interval_unit'=>'month', 'recurring_month_day'=>20,
+        ]);
+        DB::table('tasks')->insert(['id'=>$parent,'title'=>'Padre','project_id'=>$projects[0]]);
+        foreach ([$child=>$projects[0], $hidden=>$projects[1]] as $id=>$project) {
+            DB::table('tasks')->insert(['id'=>$id,'title'=>'Figlia','project_id'=>$project,'parent_task_id'=>$parent]);
+        }
+        foreach ([$ongoing,$parent] as $id) {
+            DB::table('task_assignees')->insert(['id'=>$uuid(),'task_id'=>$id,'user_id'=>$owner->id]);
+        }
+        foreach ([$child,$hidden] as $id) {
+            DB::table('drive_attachments')->insert(['id'=>$id,'task_id'=>$id,'name'=>'Allegato','drive_id'=>config('google-drive.shared_drive_id'),
+                'file_id'=>'private-file','folder_id'=>'private-folder','folder_name'=>'private-name','size'=>12]);
+        }
+        $old = $this->create($owner,'Only tasks',['tasks']);
+        $agent = $this->create($owner,'Extended',['tasks','subtasks','ongoing','drive']);
+        $access = app(AiMonitoringAccess::class);
+        $oldContext = $access->effective($access->connection($old));
+        $this->assertSame(['tasks'], \App\Services\MonitoringAccess::allowedModules($oldContext,$owner->id));
+        $this->withCredentials()->withCookie(AiMonitoringAccess::COOKIE,$this->browser($agent));
+        $base = "/monitoring/ai/agents/$agent/data";
+        $range = "$base/snapshot?modules=ongoing&from=2026-12-01&to=2026-12-31";
+        $this->getJson($range.'&period=active&person='.$owner->id)->assertOk()->assertJsonCount(1,'data')->assertJsonPath('data.0.entity_id',$ongoing);
+        $this->getJson($range.'&period=due')->assertOk()->assertJsonCount(0,'data');
+        $this->getJson("$base/items/ongoing/$ongoing")->assertOk()->assertJsonPath('data.0.details.recurring_month_day',20);
+        $this->getJson("$base/snapshot?modules=ongoing&period=due&from=2027-02-01")->assertOk()->assertJsonCount(0,'data');
+        $this->getJson("$base/items/subtasks/$child")->assertOk();
+        $this->getJson("$base/items/subtasks/$hidden")->assertNotFound();
+        $this->getJson("$base/items/drive/$child")->assertOk()->assertJsonMissingPath('data.0.details.file_id');
+        $this->getJson("$base/items/drive/$hidden")->assertNotFound();
+        $this->getJson("$base/snapshot?modules=drive")->assertOk()->assertJsonCount(1,'data');
+        DB::table('task_assignees')->where('task_id',$ongoing)->update(['user_id'=>$other->id]);
+        $this->getJson("$base/items/ongoing/$ongoing")->assertNotFound();
+    }
+
     public function test_owner_management_browser_isolation_and_shared_capture(): void
     {
         [$a,$b,$clients,$projects] = $this->fixture();
@@ -174,6 +220,143 @@ class AiMonitoringTest extends TestCase
         $this->getJson("/monitoring/ai/agents/$one/data/events?modules=clients&cursor=".urlencode($snapshot->json('events_cursor')))->assertOk()->assertJsonCount(1, 'data');
         DB::table('role_permissions')->where('role', 'editor')->where('permission', 'clients.view')->update(['allowed' => false]);
         $this->getJson("/monitoring/ai/agents/$one/data/snapshot")->assertUnauthorized();
+    }
+
+    private function parityToken(User $owner, string $connection): string
+    {
+        $redirect = 'http://127.0.0.1:8765/callback';
+        $client = $this->postJson('/monitoring/ai/oauth/register', [
+            'client_name'=>'Parity', 'redirect_uris'=>[$redirect], 'token_endpoint_auth_method'=>'none',
+        ])->assertCreated()->json('client_id');
+        $verifier = bin2hex(random_bytes(32));
+        $params = [
+            'client_id'=>$client, 'redirect_uri'=>$redirect, 'resource'=>route('monitoring.ai.mcp'),
+        ];
+        $response = $this->actingAs($owner)->post('/monitoring/ai/oauth/authorize', $params + [
+            'response_type'=>'code', 'scope'=>'monitoring:read', 'connection_id'=>$connection,
+            'decision'=>'allow', 'code_challenge_method'=>'S256',
+            'code_challenge'=>rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '='),
+        ])->assertRedirect();
+        parse_str(parse_url($response->headers->get('Location'), PHP_URL_QUERY), $callback);
+
+        return $this->postJson('/monitoring/ai/oauth/token', $params + [
+            'grant_type'=>'authorization_code', 'code'=>$callback['code'], 'code_verifier'=>$verifier,
+        ])->assertOk()->json('access_token');
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['superadmin'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['editor'])]
+    public function test_portal_and_mcp_parity_for_scoped_agents(string $role): void
+    {
+        [$owner, ,$clients,$projects] = $this->fixture();
+        DB::table('user_roles')->where('user_id',$owner->id)->update(['role'=>$role]);
+        $uuid = fn () => (string) Str::uuid();
+        $extra = $uuid();
+        DB::table('clients')->insert(['id'=>$extra,'name'=>'Excluded by policy']);
+        $project = $uuid();
+        DB::table('projects')->insert(['id'=>$project,'client_id'=>$extra,'name'=>'Excluded project']);
+        DB::table('project_followers')->insert(['id'=>$uuid(),'project_id'=>$project,'user_id'=>$owner->id]);
+        DB::table('clients')->where('id',$clients[0])->update(['name'=>'Livellara','vat_number'=>'IT00000000000']);
+        $modules = ['clients','projects','tasks','ongoing','subtasks'];
+        if ($role === 'superadmin') {
+            $modules[] = 'unlinked_requests';
+            $mailbox = $uuid();
+            DB::table('gmail_connections')->insert(['id'=>$mailbox,'user_id'=>$owner->id,'email'=>'test@example.test']);
+            DB::table('mail_requests')->insert(['id'=>$uuid(),'connection_id'=>$mailbox,'subject'=>'Review','thread_id'=>$uuid(),'suggested_client_id'=>$clients[0]]);
+        }
+        $broader = $this->create($owner,'Broader agent',$modules);
+        $data = $this->data('Restricted agent',$modules);
+        $data['clients_all'] = false;
+        $data['clients'] = [$clients[0]];
+        $this->actingAs($owner)->post('/monitoring/ai/connections',$data)->assertRedirect(route('monitoring.ai.manage'));
+        $id = DB::table('ai_monitoring_connections')->where('name','Restricted agent')->value('id');
+        $parent = $uuid();
+        $child = $uuid();
+        $ongoing = $uuid();
+        foreach ([$parent,$child,$ongoing] as $task) {
+            DB::table('tasks')->insert([
+                'id'=>$task,'title'=>'Test '.$task,'client_id'=>$clients[0],
+                'task_type'=>$task === $ongoing ? 'ongoing' : 'task',
+                'project_id'=>$task === $ongoing ? null : $projects[0],
+                'parent_task_id'=>$task === $child ? $parent : null,
+                'start_date'=>'2026-12-10','due_date'=>'2027-01-20',
+            ]);
+            if ($task !== $child) DB::table('task_assignees')->insert(['id'=>$uuid(),'task_id'=>$task,'user_id'=>$owner->id]);
+        }
+        $this->artisan('monitoring:capture')->assertSuccessful();
+        $token = $this->parityToken($owner,$id);
+        $cookie = $this->browser($id);
+        $base = "/monitoring/ai/agents/$id/data";
+        $portal = function ($operation,$args) use ($cookie,$base) {
+            $this->flushHeaders();
+            $url = $operation === 'item' ? "items/{$args['type']}/{$args['id']}" : $operation.'?'.http_build_query($args);
+            return $this->withCredentials()->withCookie(AiMonitoringAccess::COOKIE,$cookie)->getJson("$base/$url");
+        };
+        $mcp = function ($operation,$args) use ($token) {
+            $this->defaultCookies = [];
+            return $this->rpc($token,'tools/call',['name'=>'centro_monitoring_'.$operation,'arguments'=>$args])->assertOk();
+        };
+        $compare = function ($operation,$args) use ($portal,$mcp) {
+            $web = $portal($operation,$args)->assertOk()->json();
+            $response = $mcp($operation,$args);
+            $this->assertEmpty($response->json('result.isError'), $operation.' '.($args['type'] ?? '').' '.($response->json('result.isError') ? $response->json('result.content.0.text') : ''));
+            $agent = json_decode($response->json('result.content.0.text'),true,flags:JSON_THROW_ON_ERROR);
+            foreach (['data','has_more','schema_version','timezone'] as $field) $this->assertSame($web[$field],$agent[$field]);
+            return $web;
+        };
+        $first = $compare('snapshot',['limit'=>2]);
+        $this->assertTrue($first['has_more']);
+        $legacy = json_decode(\Illuminate\Support\Facades\Crypt::decryptString($first['next_cursor']),true);
+        $access = app(AiMonitoringAccess::class);
+        $binding = $access->fingerprint($access->effective($access->connection($id)));
+        $legacy['fingerprint'] = hash('sha256',json_encode([$binding,['limit'=>2]]));
+        $legacyCursor = \Illuminate\Support\Facades\Crypt::encryptString(json_encode($legacy));
+        $mcp('snapshot',['limit'=>2,'cursor'=>$legacyCursor])->assertJsonMissingPath('result.isError')->assertJsonStructure(['result'=>['content']]);
+        $mcp('snapshot',['limit'=>3,'cursor'=>$legacyCursor])->assertSee('HTTP 410');
+        $page = $first;
+        $ids = [];
+        do {
+            foreach ($page['data'] as $row) {
+                $ids[] = $row['entity_id'];
+                $compare('item',['type'=>$row['entity_type'],'id'=>$row['entity_id']]);
+            }
+            $page = $page['has_more'] ? $compare('snapshot',['limit'=>2,'cursor'=>$page['next_cursor']]) : null;
+        } while ($page);
+        foreach ([$clients[0],$parent,$child,$ongoing] as $visible) $this->assertContains($visible,$ids);
+        $this->assertNotContains($extra,$ids);
+        $this->assertNotContains($clients[1],$ids);
+        $this->assertCount($role === 'superadmin' ? 6 : 5,$ids);
+        $this->assertSame('IT00000000000',$compare('item',['type'=>'clients','id'=>$clients[0]])['data'][0]['details']['vat_number']);
+        $this->assertCount(1,$compare('snapshot',['q'=>'Livellara'])['data']);
+        $filters = ['modules'=>'ongoing','person'=>$owner->id,'from'=>'2026-12-01','to'=>'2026-12-31'];
+        $this->assertCount(1,$compare('snapshot',$filters+['period'=>'active'])['data']);
+        $this->assertCount(0,$compare('snapshot',$filters+['period'=>'due'])['data']);
+        $compare('health',[]);
+        foreach ([$extra,$clients[1],$uuid()] as $excluded) {
+            $args = ['type'=>'clients','id'=>$excluded];
+            $portal('item',$args)->assertNotFound();
+            $mcp('item',$args)->assertJsonPath('result.isError',true)->assertSee('HTTP 404');
+        }
+        $portal('snapshot',['modules'=>'drive'])->assertForbidden();
+        $mcp('snapshot',['modules'=>'drive'])->assertJsonPath('result.isError',true)->assertSee('HTTP 403');
+        DB::table('clients')->whereIn('id',[$extra,$clients[0]])->update(['name'=>'Changed']);
+        $this->artisan('monitoring:capture')->assertSuccessful();
+        $events = $compare('events',['cursor'=>$first['events_cursor']]);
+        $this->assertSame([$clients[0]],array_column($events['data'],'entity_id'));
+        $this->assertEmpty($compare('events',['cursor'=>$events['next_cursor']])['data']);
+
+        // The second agent can see the excluded client but still cannot exceed the owner's role.
+        $this->flushHeaders();
+        $this->travel(61)->seconds(); // Start a new rate-limit window for the second OAuth client.
+        $otherToken = $this->parityToken($owner,$broader);
+        $otherCookie = $this->browser($broader);
+        $this->withCredentials()->withCookie(AiMonitoringAccess::COOKIE,$otherCookie);
+        $web = $this->getJson("/monitoring/ai/agents/$broader/data/snapshot?modules=clients")->assertOk()->json('data');
+        $this->defaultCookies = [];
+        $result = $this->rpc($otherToken,'tools/call',['name'=>'centro_monitoring_snapshot','arguments'=>['modules'=>'clients']]);
+        $this->assertSame($web,json_decode($result->json('result.content.0.text'),true)['data']);
+        $this->assertContains($extra,array_column($web,'entity_id'));
+        $this->assertSame($role === 'superadmin', in_array($clients[1],array_column($web,'entity_id'),true));
     }
 
     private function rpc(string $token, string $method, array $params = [], int $id = 1)

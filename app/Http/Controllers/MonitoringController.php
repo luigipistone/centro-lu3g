@@ -48,7 +48,7 @@ class MonitoringController extends Controller
             }
             $params = [];
             $fields = match ($endpoint) {
-                'snapshot' => ['q', 'modules', 'from', 'to', 'strict_period', 'limit', 'cursor', 'status', 'priority', 'client_id', 'project_id', 'updated_since', 'assigned_to_me', 'followed_by_me'],
+                'snapshot' => ['q', 'person', 'period', 'parent_id', 'task_id', 'modules', 'from', 'to', 'strict_period', 'limit', 'cursor', 'status', 'priority', 'client_id', 'project_id', 'updated_since', 'assigned_to_me', 'followed_by_me'],
                 'events' => ['modules', 'cursor', 'limit'], 'health' => ['modules'], default => [],
             };
             foreach ($fields as $field) {
@@ -84,16 +84,24 @@ class MonitoringController extends Controller
     {
         [$c, $user] = $this->access->context($r);
         [$captureId,$captureFingerprint,$bindingFingerprint]=$this->captureSource($c,$user);
-        $filters = $r->validate(['q' => 'sometimes|string|min:2|max:120', 'strict_period' => 'sometimes|boolean', 'modules' => 'sometimes|string|max:1000', 'from' => 'sometimes|date_format:Y-m-d', 'to' => 'sometimes|date_format:Y-m-d|after_or_equal:from', 'limit' => 'sometimes|integer|min:1|max:100', 'cursor' => 'sometimes|string|max:4096', 'status' => 'sometimes|string|max:40', 'priority' => 'sometimes|string|max:40', 'client_id' => 'sometimes|uuid', 'project_id' => 'sometimes|uuid', 'updated_since' => 'sometimes|date', 'assigned_to_me' => 'sometimes|boolean', 'followed_by_me' => 'sometimes|boolean']);
+        $filters = $r->validate([
+            'period' => 'sometimes|in:active,due', 'person' => 'sometimes|string|min:2|max:120',
+            'parent_id' => 'sometimes|uuid', 'task_id' => 'sometimes|uuid', 'q' => 'sometimes|string|min:2|max:120', 'strict_period' => 'sometimes|boolean', 'modules' => 'sometimes|string|max:1000', 'from' => 'sometimes|date_format:Y-m-d', 'to' => 'sometimes|date_format:Y-m-d'.($r->filled('from') ? '|after_or_equal:from' : ''), 'limit' => 'sometimes|integer|min:1|max:100', 'cursor' => 'sometimes|string|max:4096', 'status' => 'sometimes|string|max:40', 'priority' => 'sometimes|string|max:40', 'client_id' => 'sometimes|uuid', 'project_id' => 'sometimes|uuid', 'updated_since' => 'sometimes|date', 'assigned_to_me' => 'sometimes|boolean', 'followed_by_me' => 'sometimes|boolean']);
         $modules = $this->access->modules($r, $c);
         $limit = (int) ($filters['limit'] ?? 100);
+        $legacyFilters = array_diff_key($filters, ['cursor' => true]);
+        // GET parameters arrive as strings, MCP arguments as typed JSON.
+        foreach (['limit', 'assigned_to_me', 'followed_by_me', 'strict_period'] as $field) {
+            if (isset($filters[$field])) $filters[$field] = (string) (int) $filters[$field];
+        }
         $fingerprint = hash('sha256', json_encode([$bindingFingerprint, array_diff_key($filters, ['cursor' => true])]));
         $state = DB::table('monitoring_capture_states')->where('connection_id', $captureId)->where('fingerprint', $captureFingerprint)->first();
         $watermark = $state ? Crypt::encryptString(json_encode(['binding' => hash('sha256', json_encode([$bindingFingerprint, $modules, $state->generation])), 'after' => (int) DB::table('monitoring_events')->where('connection_id', $captureId)->max('id')])) : null;
         $position = [0, ''];
         if ($r->filled('cursor')) {
             try { $decoded = Crypt::decryptString($r->query('cursor')); $payload = json_decode($decoded, true); } catch (\Throwable) { abort(410); }
-            abort_unless(($payload['fingerprint'] ?? null) === $fingerprint, 410);
+            $legacyFingerprint = hash('sha256', json_encode([$bindingFingerprint, $legacyFilters]));
+            abort_unless(in_array($payload['fingerprint'] ?? null, [$fingerprint, $legacyFingerprint], true), 410);
             $position = $payload['position'];
             $watermark = $payload['watermark'] ?? null;
         }
@@ -102,11 +110,37 @@ class MonitoringController extends Controller
         foreach ($modules as $i => $module) {
             if ($i < $position[0]) continue;
             $q = $this->records->query($c, $module);
-            $task = in_array($module, ['tasks', 'calendar']);
+            $task = in_array($module, ['tasks', 'calendar', 'ongoing', 'subtasks'], true);
+            if (isset($filters['parent_id'])) {
+                if (!$task) continue;
+                $q->where('parent_task_id', $filters['parent_id']);
+            }
+            if (isset($filters['task_id'])) {
+                if (!in_array($module, ['drive','comments','requests','unlinked_requests','notifications'], true)) continue;
+                $q->where('task_id', $filters['task_id']);
+            }
+            if (isset($filters['person'])) {
+                $people = app(\App\Services\CommonApiAccess::class)->constrain(DB::table('users'), $c, 'users', 'id');
+                if (MonitoringAccess::role($user) !== 'superadmin') $people->where('id', $user);
+                \App\Support\TextSearch::apply($people, ['id','name'], $filters['person']);
+                if ($task) {
+                    $q->whereIn('id', DB::table('task_assignees')->whereIn('user_id', $people->select('id'))->select('task_id'));
+                } else {
+                    $column = match ($module) {
+                        'team_directory' => 'id', 'editorial' => 'responsible_user_id',
+                        'availability', 'comments', 'notifications' => 'user_id', 'inventory' => 'assigned_user_id',
+                        default => null,
+                    };
+                    if (!$column) continue;
+                    $q->whereIn($column, $people->select('id'));
+                }
+            }
             if (isset($filters['q'])) $this->records->search($q, $module, $filters['q']);
             foreach (['status', 'priority', 'client_id', 'project_id'] as $field) {
                 if (!isset($filters[$field])) continue;
-                if ($field === 'client_id' && $task) {
+                if ($field === 'project_id' && $module === 'drive') {
+                    $q->where('project_id', $filters[$field]);
+                } elseif ($field === 'client_id' && $task) {
                     $q->where(fn ($related) => $related->where('client_id', $filters[$field])
                         ->orWhere(fn ($inherited) => $inherited->whereNull('client_id')->whereIn('project_id', DB::table('projects')->where('client_id', $filters[$field])->select('id'))));
                 } elseif ($field === 'client_id' && in_array($module, ['project_files', 'project_sections'], true)) {
@@ -117,8 +151,8 @@ class MonitoringController extends Controller
                     $q->where('project_id', $filters[$field]);
                 } elseif ($field === 'status' && $module === 'clients' && in_array($filters[$field], ['active','archived'], true)) {
                     $q->where('active', $filters[$field] === 'active');
-                } elseif ($task || ($module === 'projects' && in_array($field, ['status', 'client_id'])) || (in_array($module, ['airmail', 'video', 'smtp', 'smtp_tests', 'testing_sites', 'report_sync', 'backups', 'ai_agency', 'wordpress', 'figma', 'requests', 'availability'], true) && $field === 'status') || (in_array($module, ['wordpress', 'editorial', 'client_contacts'], true) && $field === 'client_id') || (in_array($module, ['wordpress', 'ai_agency', 'figma'], true) && $field === 'project_id')) $q->where($field, $filters[$field]);
-                else if ($module === 'requests' && in_array($field, ['client_id', 'project_id'])) $q->where('suggested_'.$field, $filters[$field]);
+                } elseif ($task || ($module === 'projects' && in_array($field, ['status', 'client_id'])) || (in_array($module, ['airmail', 'video', 'smtp', 'smtp_tests', 'testing_sites', 'report_sync', 'backups', 'ai_agency', 'wordpress', 'figma', 'requests', 'unlinked_requests', 'availability'], true) && $field === 'status') || (in_array($module, ['wordpress', 'editorial', 'client_contacts'], true) && $field === 'client_id') || (in_array($module, ['wordpress', 'ai_agency', 'figma'], true) && $field === 'project_id')) $q->where($field, $filters[$field]);
+                else if (in_array($module, ['requests','unlinked_requests'], true) && in_array($field, ['client_id', 'project_id'])) $q->where('suggested_'.$field, $filters[$field]);
                 else if ($field === 'client_id' && $module === 'clients') $q->where('id', $filters[$field]);
                 else $q->whereRaw('1 = 0');
             }
@@ -130,7 +164,11 @@ class MonitoringController extends Controller
                 if (isset($filters['from'])) $q->whereRaw("COALESCE($end, $start) >= ?", [$filters['from']]);
             }
             if ($task) {
-                if ($filters['strict_period'] ?? false) {
+                if (($filters['period'] ?? null) === 'active') {
+                    if (isset($filters['to'])) $q->whereRaw('COALESCE(start_date, due_date, DATE(created_at)) <= ?', [$filters['to']]);
+                    if (isset($filters['from'])) $q->where(fn ($x) => $x->where('due_date', '>=', $filters['from'])
+                        ->orWhere(fn ($open) => $open->whereNull('due_date')->whereNotIn('status', ['done','completed','cancelled'])));
+                } elseif (($filters['period'] ?? null) === 'due' || ($filters['strict_period'] ?? false)) {
                     if (isset($filters['to'])) $q->where('due_date', '<=', $filters['to']);
                     if (isset($filters['from'])) $q->where('due_date', '>=', $filters['from']);
                 } else {

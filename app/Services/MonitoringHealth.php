@@ -15,7 +15,7 @@ class MonitoringHealth
                 $sources[] = $this->sync($name, DB::table($table));
             }
         }
-        if (in_array('requests', $modules, true)) {
+        if (array_intersect(['requests','unlinked_requests'], $modules)) {
             $sources[] = $this->sync('gmail_requests', DB::table('gmail_connections')->where('user_id', $user));
         }
         foreach (['backups' => 'backup_runs', 'report_sync' => 'report_sync_runs'] as $module => $table) {

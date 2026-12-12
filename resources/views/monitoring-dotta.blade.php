@@ -1,6 +1,6 @@
 @php
     $aiConnection = $aiConnection ?? null;
-    $moduleLabels = ['clients'=>'Clienti','projects'=>'Progetti','tasks'=>'Task','calendar'=>'Calendario','holidays'=>'Festività','availability'=>'Disponibilità','requests'=>'Richieste clienti','inventory'=>'Inventario','comments'=>'Commenti','notifications'=>'Notifiche','services'=>'Servizi','documents'=>'Documenti','airmail'=>'Airmail','video'=>'Conversioni video','smtp'=>'SMTP','smtp_tests'=>'Test SMTP','testing_sites'=>'Siti di test','ai_agency'=>'Agenzia AI','backups'=>'Backup','report_sync'=>'Sincronizzazione report','editorial'=>'Editoriale','licenses'=>'Licenze','password_summary'=>'Riepilogo password','wordpress'=>'WordPress','figma'=>'Figma','project_files'=>'Documenti di progetto','client_contacts'=>'Contatti clienti','project_sections'=>'Fasi di progetto','team_directory'=>'Rubrica aziendale'];
+    $moduleLabels = ['clients'=>'Clienti','projects'=>'Progetti','tasks'=>'Task','calendar'=>'Calendario','holidays'=>'Festività','availability'=>'Disponibilità','requests'=>'Richieste clienti','inventory'=>'Inventario','comments'=>'Commenti','notifications'=>'Notifiche','services'=>'Servizi','documents'=>'Documenti','airmail'=>'Airmail','video'=>'Conversioni video','smtp'=>'SMTP','smtp_tests'=>'Test SMTP','testing_sites'=>'Siti di test','ai_agency'=>'Agenzia AI','backups'=>'Backup','report_sync'=>'Sincronizzazione report','editorial'=>'Editoriale','licenses'=>'Licenze','password_summary'=>'Riepilogo password','wordpress'=>'WordPress','figma'=>'Figma','project_files'=>'Documenti di progetto','client_contacts'=>'Contatti clienti','project_sections'=>'Fasi di progetto','team_directory'=>'Rubrica aziendale','ongoing'=>'Continuative senza progetto','subtasks'=>'Sottoattività aggiuntive','unlinked_requests'=>'Richieste da associare','drive'=>'Allegati Drive'];
     $portalTitle = $aiConnection ? 'Centro AI Monitoring' : 'Centro · Dotta';
     $portalIndex = $aiConnection ? route('monitoring.ai.portal', $aiConnection) : route('monitoring.dotta.index');
     $portalLogin = $aiConnection ? route('monitoring.ai.login', $aiConnection) : route('monitoring.dotta.login');
@@ -55,6 +55,8 @@
 <label class="monitoring-label" data-for="snapshot events">Record per pagina<select class="form-control" id="limit"><option>25</option><option>50</option><option selected>100</option></select></label>
 <label class="monitoring-label" data-for="snapshot">Stato<input class="form-control" id="status" maxlength="40" placeholder="es. in_progress"></label>
 <label class="monitoring-label" data-for="snapshot">Priorità<input class="form-control" id="priority" maxlength="40"></label>
+<label class="monitoring-label" data-for="snapshot">Persona assegnata<input class="form-control" id="person" minlength="2" maxlength="120" placeholder="Nome o identificativo"></label>
+<label class="monitoring-label" data-for="snapshot">Periodo delle attività<select id="period" class="form-control"><option value="due">In scadenza</option><option value="active">In corso nel periodo</option></select></label>
 <label class="monitoring-label" data-for="snapshot">Dal<input class="form-control" id="from" type="date"></label>
 <label class="monitoring-label" data-for="snapshot">Al<input class="form-control" id="to" type="date"></label>
 <label class="monitoring-label" data-for="snapshot">Aggiornati da<input class="form-control" id="updated_since" type="date"></label>
@@ -73,7 +75,7 @@
 </section>
 <section class="surface monitoring-card">
 <div class="monitoring-row"><h2 class="text-lg font-bold text-gray-950">Risultato</h2><span id="summary" role="status" aria-live="polite">Caricamento…</span></div>
-<p class="monitoring-muted mt-2 text-sm" id="hint">Il periodo filtra la scadenza dei task, l’intervallo di festività e indisponibilità e la data di aggiornamento degli altri record.</p>
+<p class="monitoring-muted mt-2 text-sm" id="hint">Il periodo filtra le attività pianificate o in scadenza, l’intervallo di festività e indisponibilità e la data di aggiornamento degli altri record.</p>
 <div class="monitoring-table-wrap"><table class="monitoring-table" id="table" hidden><thead><tr><th>Modulo</th><th>Record</th><th>Stato / evento</th><th>Dettagli</th></tr></thead><tbody id="rows"></tbody></table></div>
 <article id="record-detail" class="monitoring-stack" hidden></article>
 <details id="json-panel"><summary>Risposta JSON</summary><pre class="monitoring-json mt-4" id="json" tabindex="0"></pre></details>
@@ -103,7 +105,7 @@ function saveEventCursor(key, cursor) {
         else sessionStorage.removeItem(cursorKey(key));
     } catch (_) { /* Cursor remains available in this page. */ }
 }
-const fields = ['q','status','priority','from','to','updated_since','client_id','project_id','assigned_to_me','followed_by_me'];
+const fields = ['q','person','status','priority','from','to','updated_since','client_id','project_id','assigned_to_me','followed_by_me'];
 const moduleKey = () => el('module').value || '*';
 function setKind(value) {
     kind = value; last = null; lastQuery = null;
@@ -118,7 +120,7 @@ function query() {
     if (el('module').value) p.modules = el('module').value;
     if (kind === 'snapshot' || kind === 'events') p.limit = el('limit').value;
     if (kind === 'snapshot') for (const field of fields) if (el(field)?.value) p[field] = el(field).value;
-    if (p.from || p.to) p.strict_period = 1;
+    if (p.from || p.to) p.period = el('period').value;
     return p;
 }
 async function request(endpoint, params = {}, type = '', id = '') {
@@ -130,6 +132,9 @@ async function request(endpoint, params = {}, type = '', id = '') {
     for (const [key, val] of Object.entries(params)) if (val !== undefined && val !== null && val !== '') url.searchParams.set(key, String(val));
     const res = await fetch(url, {credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'},redirect:'error'});
     if (res.status === 401) { location.replace(base); throw new Error('Sessione scaduta.'); }
+    if (res.status === 403) throw new Error('Modulo non autorizzato.');
+    if (res.status === 404) throw new Error('Record assente o fuori ambito.');
+    if (res.status === 503) throw new Error('Fonte non ancora disponibile in Monitoring.');
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Richiesta non riuscita.');
     return data;
@@ -142,6 +147,7 @@ function openRecord(type, id) {
 }
 function related(module, filters) {
     setKind('snapshot');
+    el('filters').reset();
     el('module').value = module;
     load(null, false, {modules:module, limit:el('limit').value, ...filters});
 }
@@ -153,7 +159,12 @@ function action(label, run) {
     button.addEventListener('click', run);
     return button;
 }
-const detailLabels = {legal_name:'Ragione sociale',vat_number:'Partita IVA',business_sector:'Settore',country:'Paese',street:'Via',street_number:'Numero',postal_code:'CAP',city:'Città',province:'Provincia',website:'Sito web',email:'Email',phone:'Telefono',tax_code:'Codice fiscale',created_at:'Creato il',start_date:'Inizio',due_date:'Scadenza',due_time:'Ora',assignees_names:'Assegnatari',followers_names:'Follower',blocked:'Bloccato',blocker_reason:'Motivo del blocco',status:'Stato',priority:'Priorità',kind:'Tipo',size:'Dimensione (byte)',category:'Categoria',role:'Ruolo',position:'Posizione',job_title:'Funzione',department:'Reparto',team_division:'Divisione',company_phone:'Telefono aziendale',brand:'Marca',model:'Modello',model_year:'Anno',license_type:'Tipo di licenza',capacity_total:'Capacità',used_count:'Utilizzate'};
+const detailLabels = {
+    last_activity_at:'Ultimo aggiornamento', task_type:'Tipo attività', recurring_enabled:'Ricorrente',
+    recurring_mode:'Regola', recurring_interval_unit:'Unità', recurring_interval_value:'Intervallo',
+    recurring_weekday:'Giorno della settimana', recurring_month_day:'Giorno del mese',
+    occurrences:'Occorrenze',last_task_title:'Ultimo task completato',last_task_updated_at:'Aggiornato il',cadence:'Cadenza', service:'Servizio', responsible:'Responsabile',
+    legal_name:'Ragione sociale',vat_number:'Partita IVA',business_sector:'Settore',country:'Paese',street:'Via',street_number:'Numero',postal_code:'CAP',city:'Città',province:'Provincia',website:'Sito web',email:'Email',phone:'Telefono',tax_code:'Codice fiscale',created_at:'Creato il',start_date:'Inizio',due_date:'Scadenza',due_time:'Ora',assignees_names:'Assegnatari',followers_names:'Follower',blocked:'Bloccato',blocker_reason:'Motivo del blocco',status:'Stato',priority:'Priorità',kind:'Tipo',size:'Dimensione (byte)',category:'Categoria',role:'Ruolo',position:'Posizione',job_title:'Funzione',department:'Reparto',team_division:'Divisione',company_phone:'Telefono aziendale',brand:'Marca',model:'Modello',model_year:'Anno',license_type:'Tipo di licenza',capacity_total:'Capacità',used_count:'Utilizzate'};
 function renderDetail(item) {
     const panel = el('record-detail');
     panel.replaceChildren();
@@ -166,11 +177,11 @@ function renderDetail(item) {
     list.className = 'monitoring-grid';
     for (const [key,label] of Object.entries(detailLabels)) {
         const value = item.details?.[key] ?? item[key];
-        if (value == null || value === '' || (Array.isArray(value) && !value.length)) continue;
+        if ((value == null && !Object.hasOwn(item.details || {},key) && key !== 'last_activity_at') || (Array.isArray(value) && !value.length)) continue;
         const group = document.createElement('div'), term = document.createElement('dt'), definition = document.createElement('dd');
         term.className = 'monitoring-muted';
         term.textContent = label;
-        definition.textContent = typeof value === 'boolean' ? (value ? 'Sì' : 'No') : (Array.isArray(value) ? value.join(', ') : value);
+        definition.textContent = value == null || value === '' ? 'Dato assente' : typeof value === 'boolean' ? (value ? 'Sì' : 'No') : (Array.isArray(value) ? value.join(', ') : value);
         group.append(term, definition);
         list.append(group);
     }
@@ -178,7 +189,7 @@ function renderDetail(item) {
     links.className = 'monitoring-actions';
     if (item.entity_type === 'clients' || item.entity_type === 'projects') {
         const field = item.entity_type === 'clients' ? 'client_id' : 'project_id';
-        const targets = item.entity_type === 'clients' ? ['projects','tasks','requests','project_files','client_contacts'] : ['tasks','requests','project_files','project_sections'];
+        const targets = item.entity_type === 'clients' ? ['projects','tasks','requests','project_files','client_contacts','ongoing','subtasks','calendar','editorial','unlinked_requests'] : ['tasks','requests','project_files','project_sections','drive','subtasks','calendar','unlinked_requests'];
         for (const module of targets.filter(target => modules.includes(target))) {
             links.append(action(moduleLabels[module], () => related(module, {[field]:item.entity_id})));
         }
@@ -186,10 +197,24 @@ function renderDetail(item) {
     for (const [module,id,label] of [['clients',item.client_id,'Apri cliente'],['projects',item.project_id,'Apri progetto']]) {
         if (id && modules.includes(module)) links.append(action(label, () => openRecord(module,id)));
     }
+    if (['tasks','ongoing','subtasks'].includes(item.entity_type)) {
+        if (modules.includes('drive')) links.append(action('Allegati Drive', () => related('drive',{task_id:item.entity_id})));
+        if (['tasks','ongoing'].includes(item.entity_type) && !item.details.parent_task_id) {
+            for (const type of ['tasks','subtasks'].filter(type => modules.includes(type))) {
+                links.append(action('Figlie · ' + moduleLabels[type], () => related(type,{parent_id:item.entity_id})));
+            }
+        }
+        const parentType = item.project_id ? 'tasks' : 'ongoing';
+        if (item.details.parent_task_id && modules.includes(parentType)) links.append(action('Attività principale', () => openRecord(parentType,item.details.parent_task_id)));
+    }
     if (modules.includes('tasks')) {
+        if (item.details?.last_task_id) links.append(action('Apri ultimo task', () => openRecord('tasks',item.details.last_task_id)));
         for (const [index,id] of (item.details?.dependency_ids || []).entries()) {
             links.append(action('Apri dipendenza ' + (index + 1), () => openRecord('tasks',id)));
         }
+    }
+    if (item.details?.task_id && modules.includes('tasks') && item.entity_type !== 'drive') {
+        links.append(action('Apri attività', () => openRecord('tasks',item.details.task_id)));
     }
     panel.append(title, list, links);
 }
@@ -274,7 +299,7 @@ if (navigator.modelContext && typeof navigator.modelContext.registerTool === 'fu
     const cursorSchema = {type:'string',description:'Cursore restituito dalla richiesta precedente'};
     const register = (name,description,properties,execute,required=[]) => navigator.modelContext.registerTool({name,description,inputSchema:{type:'object',properties,required,additionalProperties:false},execute:async args=>textResult(await execute(args || {}))});
     try {
-        register('centro_monitoring_snapshot','Leggi una pagina dello snapshot autorizzato',{q:{type:'string'},modules:moduleSchema,limit:pageSchema,cursor:cursorSchema,status:{type:'string'},priority:{type:'string'},client_id:{type:'string'},project_id:{type:'string'},from:{type:'string'},to:{type:'string'},updated_since:{type:'string'},assigned_to_me:{type:'boolean'},followed_by_me:{type:'boolean'}},args=>{const p={...args};for(const field of ['assigned_to_me','followed_by_me'])if(typeof p[field]==='boolean')p[field]=p[field]?1:0;return request('snapshot',p);});
+        register('centro_monitoring_snapshot','Leggi una pagina dello snapshot autorizzato',{person:{type:'string'},period:{type:'string',enum:['active','due']},task_id:{type:'string'},parent_id:{type:'string'},q:{type:'string'},modules:moduleSchema,limit:pageSchema,cursor:cursorSchema,status:{type:'string'},priority:{type:'string'},client_id:{type:'string'},project_id:{type:'string'},from:{type:'string'},to:{type:'string'},updated_since:{type:'string'},assigned_to_me:{type:'boolean'},followed_by_me:{type:'boolean'}},args=>{const p={...args};for(const field of ['assigned_to_me','followed_by_me'])if(typeof p[field]==='boolean')p[field]=p[field]?1:0;return request('snapshot',p);});
         register('centro_monitoring_events','Leggi eventi incrementali autorizzati',{modules:moduleSchema,limit:pageSchema,cursor:cursorSchema},args=>request('events',args));
         register('centro_monitoring_health','Leggi lo stato delle fonti autorizzate',{modules:moduleSchema},args=>request('health',args));
         register('centro_monitoring_item','Leggi un singolo record autorizzato',{type:{type:'string',enum:modules},id:{type:'string'}},args=>request('items',{},args.type,args.id),['type','id']);

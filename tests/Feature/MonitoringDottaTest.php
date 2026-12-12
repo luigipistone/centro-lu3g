@@ -69,6 +69,27 @@ class MonitoringDottaTest extends TestCase
         return $cookie->getValue();
     }
 
+    public function test_legacy_unlinked_requests_are_opt_in_and_mailbox_scoped(): void
+    {
+        [$owner,$connection,$clients,$hidden] = $this->fixture();
+        $connection->update([
+            'scopes'=>['monitoring:read','monitoring:unlinked_requests:read'],
+            'access_policy'=>['clients'=>['ids'=>$clients],'projects'=>['all'=>true],'users'=>['ids'=>[$owner->id]]],
+        ]);
+        $mailbox = (string) Str::uuid();
+        DB::table('gmail_connections')->insert(['id'=>$mailbox,'user_id'=>$owner->id,'email'=>'synthetic@example.test']);
+        foreach ([$clients[0],$hidden] as $client) {
+            DB::table('mail_requests')->insert(['id'=>$client,'connection_id'=>$mailbox,'subject'=>'Richiesta',
+                'thread_id'=>$client,'suggested_client_id'=>$client]);
+        }
+        $this->withCredentials()->withCookie(MonitoringDottaAccess::COOKIE,$this->portalLogin());
+        $base = '/monitoring/dotta/data';
+        $this->getJson("$base/snapshot?modules=unlinked_requests")->assertOk()
+            ->assertJsonCount(1,'data')->assertJsonPath('data.0.entity_id',$clients[0]);
+        $this->getJson("$base/items/unlinked_requests/$hidden")->assertNotFound();
+        $this->getJson("$base/snapshot?modules=drive")->assertForbidden();
+    }
+
     public function test_private_portal_authentication_isolation_pagination_and_incremental_events(): void
     {
         [$owner, $c, $ids, $hidden] = $this->fixture();

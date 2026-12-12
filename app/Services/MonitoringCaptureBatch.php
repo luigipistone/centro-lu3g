@@ -15,7 +15,7 @@ class MonitoringCaptureBatch
     {
         $ids = $rows->pluck('id')->all();
         $data = array_fill_keys($ids, []);
-        if (in_array($module, ['tasks', 'calendar'], true)) {
+        if (in_array($module, ['tasks', 'calendar', 'ongoing', 'subtasks'], true)) {
             foreach (['assignees', 'followers'] as $relation) {
                 $people = $this->access->constrain(DB::table('task_'.$relation)->whereIn('task_id', $ids)
                     ->when($role !== 'superadmin', fn ($q) => $q->where('user_id', $user)), $connection, 'users', 'user_id')
