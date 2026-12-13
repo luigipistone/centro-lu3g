@@ -13,7 +13,6 @@ Nuovo file config/monitoring.php, senza modifiche all'ambiente esistente:
 |---|---|---|
 | MONITORING_CAPTURE_ENABLED | false | Consente il solo scheduler monitoring:capture se true |
 | MONITORING_CAPTURE_INTERVAL_MINUTES | 5 | Frequenza cron (1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60); invalidi -> 5 |
-| MONITORING_EMAIL_ENABLED | false | Consente scheduling/trasporto email solo con abilitazione esplicita della connessione |
 
 Il flag capture non modifica il comando manuale, eseguibile solo per
 operazioni autorizzate. Gli scheduler precedenti rimangono invariati.
@@ -108,7 +107,7 @@ esattamente una volta via SMTP (possibile crash tra accettazione e DB).
    migrate:status sul server: se risultano migrazioni pendenti estranee
    alle due monitoring, fermarsi, perché lo script esegue migrate --force.
 2. Preparare/testare staging, incluse le due nuove migrazioni, con
-   MONITORING_CAPTURE_ENABLED=false, MONITORING_EMAIL_ENABLED=false.
+   MONITORING_CAPTURE_ENABLED=false.
    Validare configurazione cache condivisa e schema/index MySQL.
    Non inserire credenziali in Git. Non creare token reali né attivare email.
 3. Solo con approvazione, creare commit dei file sorgente, aggiornare
@@ -137,17 +136,12 @@ esattamente una volta via SMTP (possibile crash tra accettazione e DB).
    inizializzare con php artisan monitoring:capture, verificare
    health/snapshot/events, e impostare MONITORING_CAPTURE_ENABLED=true
    e intervallo 5, rigenerare config:cache secondo il processo del
-   server. Verificare più cicli reali con scope ristretto. Mantenere
-   MONITORING_EMAIL_ENABLED=false e preferenza email disattivata.
-7. Email è un'attivazione separata e successiva: anteprima senza invio,
-   approvare destinatario unico, ambiti, mittente/trasporto dedicati,
-   credenziali protette; solo allora abilitare entrambi i gate email.
-   Non abilitare come effetto del deploy.
+   server. Verificare più cicli reali con scope ristretto.
 
 ## Rollback (procedura futura, NON eseguita)
 
-- Per fermare il monitoring, impostare entrambi i flag false, rigenerare
-  cache di configurazione, disabilitare preferenza email e revocare
+- Per fermare il monitoring, impostare MONITORING_CAPTURE_ENABLED=false, rigenerare
+  la cache di configurazione e revocare
   esclusivamente i token monitoring se necessario; attendere che i job
   già avviati terminino, verificare lock e ultimi tentativi. Non fermare
   il cron globale o i worker operativi.
@@ -264,7 +258,7 @@ Per ripetere, predisporre esclusivamente un MySQL test dedicato con
 database centro_monitoring_benchmark e utente monitor_bench, impostare
 DB_CONNECTION=mysql, DB_HOST=127.0.0.1, DB_PORT, DB_DATABASE e credenziali
 test, DB_URL vuoto, APP_ENV=testing, MONITORING_BENCHMARK_MYSQL=1,
-MONITORING_CAPTURE_ENABLED=false e MONITORING_EMAIL_ENABLED=false.
+MONITORING_CAPTURE_ENABLED=false.
 Eseguire lo stesso file PHPUnit, con estensione pdo_mysql disponibile.
 Non puntare mai a produzione: RefreshDatabase ricrea il DB sintetico.
 SQLite resta la suite completa standard.
@@ -276,29 +270,14 @@ sull'hosting reale prima di attivare: la prova locale non certifica
 Plesk. I limiti del polling e del registro non cambiano. Nessun push,
 deploy o invio effettuato; nessuna migrazione in produzione.
 
-### Feed email paginato (formato 1.1)
+### Ritiro del feed email
 
-Un solo messaggio per report: `centro-monitoring.json` è il manifest, non una
-pagina dati. Contiene l'ID comune, data UTC, conteggi di tutti i moduli autorizzati
-(inclusi quelli vuoti), elenco ordinato dei file, completezza, troncamento e
-stato delle fonti. Ogni allegato elencato contiene lo stesso `report_id` e al
-massimo 100 record. Consumare tutte le parti: il limite non è globale.
-Le attività aperte in scadenza entro sette giorni (incluse quelle scadute)
-precedono le altre aperte e quelle concluse; seguono i progetti e gli altri
-moduli. Le proiezioni e gli ambiti delle API non cambiano. Il feed maschera
-etichette con assegnazioni di credenziali riconoscibili; ciò non equivale a
-una classificazione completa di qualunque testo libero. Le fonti esterne
-non disponibili o non aggiornate sono separate dalla completezza delle
-pagine del database Centro; nessun dato mancante viene ricostruito.
-
-Gli eventi sono letti fino a un watermark fisso, in batch da 100, anche
-quando un batch non ha record visibili. Il cursore persistente avanza
-dopo accettazione SMTP di tutti gli allegati; i soli eventi non più
-autorizzati possono essere scartati senza invio. Una mancata accettazione
-mantiene il cursore precedente. Un'interruzione dopo accettazione SMTP
-ma prima del salvataggio del cursore può produrre una ripetizione:
-deduplicare per `event_id`. In caso di rifiuto per dimensione del messaggio,
-non troncare il report: il tentativo fallisce e viene conservato il cursore.
+Il rilascio rimuove il trasporto dedicato, i comandi di invio, il pannello
+e le route del feed. Conservare le migrazioni e le tabelle storiche.
+Verificare che in `artisan schedule:list` resti solo `monitoring:capture`
+per Monitoring. Le variabili SMTP dedicate eventualmente rimaste sul server
+sono ignorate. Lasciare disattivata la vecchia configurazione anche se si
+ripristina una versione precedente. Il mailer ordinario resta indipendente.
 
 ### Accesso browser privato Dotta
 
@@ -332,6 +311,5 @@ mantiene il cursore nella memoria della scheda mentre è aperta. Il pulsante
 modulo. WebMCP è opzionale e registra quattro strumenti di sola lettura solo
 in browser che espongono la relativa API; non c'è un server MCP pubblico.
 
-Produzione: `MONITORING_EMAIL_ENABLED=false`, impostazione di invio della
-connessione disabilitata; `MONITORING_CAPTURE_ENABLED=true`,
+Produzione: `MONITORING_CAPTURE_ENABLED=true`,
 `MONITORING_CAPTURE_INTERVAL_MINUTES=5`. Nessuna nuova migrazione richiesta.

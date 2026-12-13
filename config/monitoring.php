@@ -10,19 +10,4 @@ return [
         // Divisors of one hour keep cron intervals uniform across the hour boundary.
         'interval_minutes' => in_array($interval, [1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60], true) ? $interval : 5,
     ],
-    // Separate from Centro's existing mail configuration. No delivery until both gates are enabled.
-    'email' => [
-        'enabled' => env('MONITORING_EMAIL_ENABLED', false),
-        'from' => env('MONITORING_EMAIL_FROM'),
-        'source' => env('MONITORING_SMTP_SOURCE', 'dedicated'),
-        'smtp' => [
-            'transport' => 'smtp',
-            'scheme' => env('MONITORING_SMTP_SCHEME', 'smtps'),
-            'host' => env('MONITORING_SMTP_HOST'),
-            'port' => (int) env('MONITORING_SMTP_PORT', 465),
-            'username' => env('MONITORING_SMTP_USERNAME'),
-            'password' => env('MONITORING_SMTP_PASSWORD'),
-            'timeout' => 10,
-        ],
-    ],
 ];

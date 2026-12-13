@@ -72,7 +72,7 @@ class MonitoringCaptureBenchmarkTest extends TestCase
         $this->assertSame('testing', app()->environment());
         $this->assertContains(DB::connection()->getDatabaseName(), [':memory:', 'centro_monitoring_benchmark']);
         $this->assertFalse(config('monitoring.capture.enabled'));
-        $this->assertFalse(config('monitoring.email.enabled'));
+        $this->assertNull(config('monitoring.email'));
         $user = User::factory()->create(['email' => MonitoringAccess::EMAIL]);
         DB::table('user_roles')->insert(['id' => (string) Str::uuid(), 'user_id' => $user->id, 'role' => 'superadmin']);
         $people = [$user->id];

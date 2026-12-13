@@ -402,9 +402,6 @@ Route::middleware('auth')->group(function () {
     Route::delete('/users/{id}/physical', [CentroPageController::class, 'physicallyDeleteUser'])->name('users.physical-destroy');
     Route::patch('/users/{id}/status', [CentroPageController::class, 'updateUserStatus'])->name('users.status.update');
     Route::get('/settings', [CentroPageController::class, 'index'])->defaults('section', 'settings')->name('settings.index');
-    Route::get('/settings/api-connections/{id}/monitoring-email', [\App\Http\Controllers\MonitoringEmailController::class, 'show'])->name('settings.api-connections.monitoring-email.show');
-    Route::patch('/settings/api-connections/{id}/monitoring-email', [\App\Http\Controllers\MonitoringEmailController::class, 'update'])->name('settings.api-connections.monitoring-email.update');
-    Route::get('/settings/api-connections/{id}/monitoring-email/preview', [\App\Http\Controllers\MonitoringEmailController::class, 'preview'])->name('settings.api-connections.monitoring-email.preview');
     Route::get('/settings/api-connections', [\App\Http\Controllers\ApiConnectionController::class, 'index'])->name('settings.api-connections.index');
     Route::post('/settings/api-connections', [\App\Http\Controllers\ApiConnectionController::class, 'store'])->name('settings.api-connections.store');
     Route::patch('/settings/api-connections/{id}', [\App\Http\Controllers\ApiConnectionController::class, 'update'])->name('settings.api-connections.update');

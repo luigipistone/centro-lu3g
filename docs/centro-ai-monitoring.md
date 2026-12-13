@@ -106,8 +106,7 @@ Carico e latenza in presenza di molti proprietari vanno misurati sull'hosting
 reale (non garantire il completamento di tutti entro cinque minuti).
 
 Non sono acquisiti dati aggiuntivi esterni. ADV/Ads e campi riservati esclusi
-come prima. Non viene creato un mailer, né sono programmate email per agenti;
-in produzione mantenere `MONITORING_EMAIL_ENABLED=false` e capture attiva a 5m.
+come prima. Il feed email è ritirato. Il registro eventi continua a usare l’acquisizione ogni cinque minuti.
 
 ## Diff, database e deploy
 

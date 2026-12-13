@@ -100,21 +100,29 @@ class MonitoringTest extends TestCase
         $this->getJson('/api/v1/monitoring/events?cursor='.urlencode($cursor))->assertStatus(410);
     }
 
-    public function test_email_defaults_disabled_and_preview_never_sends(): void
+    public function test_retired_email_feed_has_no_entry_points_and_preserves_delivery_history(): void
     {
+        $this->assertNull(config('monitoring.email'));
+        $commands = \Illuminate\Support\Facades\Artisan::all();
+        foreach (['monitoring:email', 'monitoring:email-test'] as $name) {
+            $this->assertArrayNotHasKey($name, $commands);
+        }
+        $routes = collect(app('router')->getRoutes()->getRoutes());
+        $this->assertFalse($routes->contains(fn ($route) => str_contains($route->uri(), 'monitoring-email')));
+
+        $id = (string) Str::uuid();
+        DB::table('monitoring_email_settings')->insert(['connection_id'=>$id,'enabled'=>true]);
+        DB::table('monitoring_email_deliveries')->insert([
+            'connection_id'=>$id,'kind'=>'events','fingerprint'=>str_repeat('a',64),'last_event_id'=>17,
+        ]);
         \Illuminate\Support\Facades\Mail::fake();
-        $user = User::factory()->create(['email' => MonitoringAccess::EMAIL]);
-        DB::table('user_roles')->insert(['id' => (string) Str::uuid(), 'user_id' => $user->id, 'role' => 'superadmin']);
-        $c = ApiConnection::create(['name' => 'Dotta', 'kind' => 'general', 'created_by' => $user->id, 'expires_at' => now()->addDay(), 'scopes' => ['monitoring:read', 'monitoring:clients:read'], 'access_policy' => ['clients' => ['ids' => []]]]);
-        $this->actingAs($user)->getJson(route('settings.api-connections.monitoring-email.show', $c->id))->assertOk()->assertJsonPath('enabled', false)->assertJsonPath('transport_enabled', false);
-        $this->getJson(route('settings.api-connections.monitoring-email.preview', ['id' => $c->id, 'kind' => 'snapshot']))->assertOk()->assertJsonPath('schema_version', '1.0');
-        $this->patchJson(route('settings.api-connections.monitoring-email.update', $c->id), ['enabled' => true])->assertOk();
-        $this->artisan('monitoring:email snapshot')->assertSuccessful();
-        \Illuminate\Support\Facades\Mail::assertNothingSent();
-        $this->assertDatabaseCount('monitoring_email_deliveries', 0);
+        $this->artisan('monitoring:capture')->assertSuccessful();
+        \Illuminate\Support\Facades\Mail::assertNothingOutgoing();
+        $this->assertDatabaseHas('monitoring_email_settings',['connection_id'=>$id,'enabled'=>true]);
+        $this->assertDatabaseHas('monitoring_email_deliveries',['connection_id'=>$id,'last_event_id'=>17]);
     }
 
-    public function test_smtp_and_wordpress_metadata_never_include_credentials_and_email_deduplicates(): void
+    public function test_smtp_and_wordpress_metadata_never_include_credentials_and_capture_respects_lock(): void
     {
         $user = User::factory()->create(['email' => MonitoringAccess::EMAIL]);
         DB::table('user_roles')->insert(['id' => (string) Str::uuid(), 'user_id' => $user->id, 'role' => 'superadmin']);
@@ -140,19 +148,6 @@ class MonitoringTest extends TestCase
         $lock->release();
         $this->artisan('monitoring:capture')->assertSuccessful();
         $this->assertDatabaseCount('monitoring_events', 1);
-        config(['monitoring.email.enabled' => true, 'monitoring.email.from' => 'monitoring@lu3g.it', 'monitoring.email.smtp.host' => 'example.invalid', 'monitoring.email.smtp.username' => 'test', 'monitoring.email.smtp.password' => 'test']);
-        DB::table('monitoring_email_settings')->insert(['connection_id' => $c->id, 'enabled' => true]);
-        $message = \Mockery::mock();
-        $message->shouldReceive('from')->once()->with('monitoring@lu3g.it')->andReturnSelf();
-        $message->shouldReceive('to')->once()->with(MonitoringAccess::EMAIL)->andReturnSelf();
-        $message->shouldReceive('subject')->once()->andReturnSelf();
-        $message->shouldReceive('attachData')->twice()->withArgs(fn ($data, $name, $options) => str_starts_with($name, 'centro-monitoring') && !str_contains($data, 'SECRET_TEST_VALUE'))->andReturnSelf();
-        $mailer = \Mockery::mock();
-        $mailer->shouldReceive('raw')->once()->andReturnUsing(function ($body, $callback) use ($message) { $callback($message); return new \stdClass(); });
-        \Illuminate\Support\Facades\Mail::shouldReceive('build')->once()->andReturn($mailer);
-        $this->artisan('monitoring:email events')->assertSuccessful();
-        $this->artisan('monitoring:email events')->assertSuccessful();
-        $this->assertDatabaseCount('monitoring_email_deliveries', 1);
     }
 
     public function test_adv_records_are_excluded_and_polling_does_not_change_business_rows(): void
@@ -181,16 +176,14 @@ class MonitoringTest extends TestCase
     {
         $this->assertFalse(config('monitoring.capture.enabled'));
         $this->assertSame(5, config('monitoring.capture.interval_minutes'));
-        $this->assertFalse(config('monitoring.email.enabled'));
         $schedule = app(\Illuminate\Console\Scheduling\Schedule::class);
         $monitoring = collect($schedule->events())->filter(fn ($event) => str_contains($event->command ?? '', 'monitoring:'));
-        $this->assertCount(4, $monitoring);
+        $this->assertCount(1, $monitoring);
         foreach ($monitoring as $event) $this->assertFalse($event->filtersPass(app()));
         $capture = $monitoring->first(fn ($event) => str_contains($event->command, 'monitoring:capture'));
         $this->assertSame('*/5 * * * *', $capture->expression);
         config(['monitoring.capture.enabled' => true]);
         $this->assertTrue($capture->filtersPass(app()));
-        foreach ($monitoring->reject(fn ($event) => $event === $capture) as $event) $this->assertFalse($event->filtersPass(app()));
     }
 
     public function test_source_health_stale_error_and_missing_configuration(): void
@@ -224,40 +217,6 @@ class MonitoringTest extends TestCase
         } finally {
             if ($previous === null) $repository->clear($key); else $repository->set($key, $previous);
         }
-    }
-
-    public function test_single_email_uses_authorized_corporate_starttls_without_enabling_flags_or_resending(): void
-    {
-        $user = User::factory()->create(['email' => MonitoringAccess::EMAIL]);
-        DB::table('user_roles')->insert(['id' => (string) Str::uuid(), 'user_id' => $user->id, 'role' => 'superadmin']);
-        $client = (string) Str::uuid();
-        DB::table('clients')->insert(['id' => $client, 'name' => 'Authorized test']);
-        $connection = ApiConnection::create(['name' => 'Dotta', 'kind' => 'general', 'created_by' => $user->id, 'expires_at' => now()->addDay(), 'scopes' => ['monitoring:read','monitoring:clients:read'], 'access_policy' => ['clients' => ['ids' => [$client]]]]);
-        DB::table('email_settings')->insert(['id' => (string) Str::uuid(), 'smtp_enabled' => true, 'smtp_secure' => true, 'smtp_host' => 'example.invalid', 'smtp_port' => 587, 'smtp_from_email' => 'centro@lu3g.com', 'smtp_username' => 'centro@lu3g.com', 'smtp_password' => 'SYNTHETIC_SECRET']);
-        config(['monitoring.email.source' => 'centro', 'monitoring.email.from' => 'centro@lu3g.com']);
-        $original = config('mail');
-        $resolved = app(\App\Services\MonitoringSmtpTransport::class)->resolve();
-        $this->assertSame('smtp', $resolved['smtp']['scheme']);
-        $this->assertTrue($resolved['smtp']['require_tls']);
-        $this->assertSame($original, config('mail'));
-        $preview = app(\App\Services\MonitoringEmail::class)->preview($connection, 'snapshot')['data'];
-        $hash = hash('sha256', json_encode(['data' => $preview['data'], 'has_more' => $preview['has_more']], JSON_THROW_ON_ERROR));
-        $message = \Mockery::mock();
-        $message->shouldReceive('from')->once()->with('centro@lu3g.com')->andReturnSelf();
-        $message->shouldReceive('to')->once()->with(MonitoringAccess::EMAIL)->andReturnSelf();
-        $message->shouldReceive('subject')->once()->with('[CENTRO MONITORING] TEST')->andReturnSelf();
-        $message->shouldReceive('attachData')->twice()->withArgs(fn ($data, $name, $options) => !str_contains($data,'SYNTHETIC_SECRET') && ($name === 'centro-monitoring.json' ? json_decode($data,true)['total_records'] === 1 : json_decode($data,true)['data'] === $preview['data']))->andReturnSelf();
-        $mailer = \Mockery::mock();
-        $mailer->shouldReceive('raw')->once()->andReturnUsing(function ($body,$callback) use ($message) { $callback($message); return new \stdClass(); });
-        \Illuminate\Support\Facades\Mail::shouldReceive('build')->once()->withArgs(fn ($smtp) => $smtp['require_tls'] === true && $smtp['port'] === 587)->andReturn($mailer);
-        $this->artisan('monitoring:email-test', ['connection'=>$connection->id,'--preview-hash'=>'incorrect'])->assertFailed();
-        $this->assertDatabaseCount('monitoring_email_deliveries', 0);
-        $this->artisan('monitoring:email-test', ['connection'=>$connection->id,'--preview-hash'=>$hash])->assertSuccessful();
-        $this->artisan('monitoring:email-test', ['connection'=>$connection->id,'--preview-hash'=>$hash])->assertFailed();
-        $this->assertDatabaseCount('monitoring_email_deliveries', 1);
-        $this->assertFalse(config('monitoring.capture.enabled'));
-        $this->assertFalse(config('monitoring.email.enabled'));
-        $this->assertSame($original, config('mail'));
     }
 
     public function test_password_summary_serializes_and_captures_only_aggregate_metadata(): void

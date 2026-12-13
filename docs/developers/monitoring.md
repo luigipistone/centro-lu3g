@@ -155,38 +155,13 @@ docs/monitoring-predeploy.md; misurare volume/carico reale prima dell'attivazion
 cresce nel tempo: non è impostata una cancellazione automatica.
 Il lock usa la cache configurata: su più worker serve cache condivisa.
 
-## Feed email (disabilitato)
+## Ritiro dei report JSON via email
 
-Nella scheda della connessione dedicata, Report email Dotta contiene
-anteprima JSON (senza invio), stato trasporto e preferenza di abilitazione.
-Destinatario fisso luigi.pistone@lu3g.it. L'anteprima e la modifica della
-preferenza richiedono un amministratore superadmin, non il token di Dotta.
-Per attivare in futuro sono necessarie due autorizzazioni esplicite:
-preferenza della connessione e MONITORING_EMAIL_ENABLED=true nel
-configurato ambiente autorizzato. Configurare MONITORING_EMAIL_FROM
-(indirizzo aziendale @lu3g.it), MONITORING_SMTP_HOST, PORT, USERNAME,
-PASSWORD tramite secret/config protetta (nomi completi MONITORING_SMTP_PORT,
-MONITORING_SMTP_USERNAME, MONITORING_SMTP_PASSWORD). Il mailer dedicato non modifica quello esistente; richiede TLS.
-Per usare un account aziendale già autorizzato nel Centro senza duplicare
-la sua password, impostare MONITORING_SMTP_SOURCE=centro e il mittente
-esatto in MONITORING_EMAIL_FROM. Il resolver legge in sola lettura
-solo il mittente SMTP attivo corrispondente all'account autenticato,
-con TLS obbligatorio (465 SMTPS o 587 STARTTLS). Con source=dedicated
-è disponibile il trasporto separato via variabili dedicate.
-Il comando monitoring:email-test richiede l'ID della connessione e
---preview-hash con l'hash SHA-256 di data e has_more dell'anteprima
-JSON verificata. Accetta un solo tentativo per connessione, anche
-quando entrambi i flag automatici restano false. Non viene schedulato.
-
-Snapshot mattutino 08:00 Europe/Rome (massimo 100 record, has_more segnala
-troncamento); eventi ogni ora (batch 100, cursore persistente); health
-ogni ora al minuto 15 solo per errore/stale rilevanti. Oggetto fisso
-[CENTRO MONITORING] con tipo/data, allegato centro-monitoring.json.
-Deduplica per giorno/cursore/stato e fingerprint; retry al ciclo successivo
-con attesa minima dopo errore. Se il processo termina dopo accettazione
-SMTP ma prima del salvataggio del cursore, è possibile un duplicato
-(l'SMTP non offre una transazione con il DB). Nessuna consegna reale
-effettuata: test con trasporto simulato.
+Il feed email di Monitoring è stato rimosso. Per compatibilità la risposta
+health conserva il campo `email_feed` con valore `not_configured`. Per
+le letture automatiche usare MCP o le API di lettura autorizzate.
+Le impostazioni e le consegne storiche restano nel database. Nessun
+comando o job di Monitoring le utilizza per inviare messaggi.
 
 ## Modifiche e rischi
 
@@ -195,10 +170,9 @@ File preesistenti modificati solo per registrare l'estensione:
 - ApiConnectionController: scope dedicati e validazione incompatibilità
   con scope ordinari, solo sulle connessioni nuove/dedicate.
 - DeveloperPortalController: guida monitoring; OpenAPI comune invariato.
-- ApiConnectionPermissions e ApiConnectionsPanel: opzioni e sottopannello
-  visibili soltanto per creazione general o connessione monitoring.
+- ApiConnectionPermissions espone le opzioni di accesso in lettura.
 - routes/api.php e routes/web.php: nuovi endpoint.
-- routes/console.php: nuovi scheduler isolati; quelli precedenti invariati.
+- routes/console.php: solo acquisizione periodica per Monitoring.
 
 Nuove tabelle: monitoring_capture_states (generazione e ultimo successo),
 monitoring_capture_attempts (ultimo tentativo ed errore generico),

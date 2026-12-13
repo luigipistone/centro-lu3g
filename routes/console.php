@@ -436,7 +436,3 @@ Schedule::command('monitoring:capture')
     ->cron(config('monitoring.capture.interval_minutes', 5) === 60 ? '0 * * * *' : '*/'.config('monitoring.capture.interval_minutes', 5).' * * * *')
     ->when(fn () => config('monitoring.capture.enabled') === true)
     ->withoutOverlapping(5)->runInBackground();
-
-Schedule::command('monitoring:email snapshot')->dailyAt('08:00')->timezone('Europe/Rome')->when(fn () => config('monitoring.email.enabled') === true)->withoutOverlapping(5)->runInBackground();
-Schedule::command('monitoring:email events')->hourly()->when(fn () => config('monitoring.email.enabled') === true)->withoutOverlapping(5)->runInBackground();
-Schedule::command('monitoring:email health')->hourlyAt(15)->when(fn () => config('monitoring.email.enabled') === true)->withoutOverlapping(5)->runInBackground();
