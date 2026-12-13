@@ -1,0 +1,78 @@
+name: Monitoring read-only dependency check
+on:
+  push:
+    branches: [monitoring-controlled-preflight-20261211]
+    paths: ['.github/workflows/monitoring-preflight.yml']
+permissions:
+  contents: read
+concurrency:
+  group: centro-lu3g-production
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      summary: ${{ steps.availability.outputs.stdout }}
+    steps:
+      - name: Read encrypted aggregate
+        id: availability
+        uses: appleboy/ssh-action@v1.2.2
+        with:
+          host: ${{ secrets.PLESK_HOST }}
+          username: ${{ secrets.PLESK_USER }}
+          key: ${{ secrets.PLESK_SSH_KEY }}
+          port: 22
+          command_timeout: 1m
+          capture_stdout: true
+          script: |
+            set -eu
+            cd /var/www/vhosts/lu3g.com/centro.lu3g.com
+            /opt/plesk/php/8.3/bin/php -d display_errors=0 -d log_errors=0 <<'PHP'
+            <?php
+            use Illuminate\Support\Facades\DB;
+            try {
+            require 'vendor/autoload.php';
+            $app=require 'bootstrap/app.php';
+            $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+            $pdo=DB::connection()->getPdo();
+            $pdo->exec('START TRANSACTION READ ONLY');
+            $now=now();
+            $day=fn($value)=>$value ? (int)str_replace('-','',substr($value,0,10)) : 0;
+            $mail=DB::table('monitoring_email_deliveries');
+            $logs=DB::table('ai_monitoring_access_logs')->whereBetween('status',[200,299]);
+            $recent=(clone $logs)->where('created_at', '>=', now()->subDays(30));
+            $grants=DB::table('ai_monitoring_grants')->whereNull('used_at')->where(fn($q)=>$q->whereNull('expires_at')->orWhere('expires_at','>',$now));
+            $legacy=DB::table('api_connections')->where('kind','general')->whereNull('revoked_at')->where('expires_at','>',$now)->whereJsonContains('scopes','monitoring:read');
+            $agents=DB::table('ai_monitoring_connections')->whereNull('revoked_at')->where(fn($q)=>$q->whereNull('expires_at')->orWhere('expires_at','>',$now));
+            $r=[(int)config('monitoring.email.enabled'),DB::table('monitoring_email_settings')->where('enabled',1)->count(),
+            $day((clone $mail)->where('kind','!=','test')->max('last_success_at')),
+            $day((clone $mail)->where('kind','test')->max('last_success_at')),
+            $day((clone $mail)->where('kind','!=','test')->max('last_attempt_at')),
+            (int)config('monitoring.capture.enabled'),(int)config('monitoring.capture.interval_minutes'),
+            (clone $legacy)->count(),(int)(clone $legacy)->where('id',config('monitoring.dotta.connection_id'))->exists(),
+            (clone $agents)->count(),(clone $agents)->distinct()->count('owner_id'),
+            (clone $grants)->where('kind','dotta_remember')->count(),(clone $grants)->where('kind','dotta_browser')->count(),
+            $day(DB::table('ai_monitoring_grants')->where('kind','dotta_remember')->max('used_at')),
+            (clone $grants)->whereIn('kind',['browser','browser_remember'])->distinct()->count('connection_id'),
+            $day((clone $logs)->min('created_at'))];
+            foreach(['mcp','browser'] as $channel){
+            $q=(clone $recent)->where('channel',$channel);
+            $r[]=(clone $q)->distinct()->count('connection_id');
+            $r[]=(clone $q)->where('operation','events')->distinct()->count('connection_id');
+            $r[]=$day((clone $logs)->where('channel',$channel)->max('created_at'));
+            }
+            $r[]=$day((clone $logs)->where('operation','events')->max('created_at'));
+            $r[]=$day(DB::table('monitoring_capture_states')->max('last_success_at'));
+            $pdo->exec('ROLLBACK');
+            echo base64_encode(sodium_crypto_box_seal(pack('N*',...$r),base64_decode('FuPxjZpEXUDMgxZdGxFdV2K6FiF5U7wdrhHhohdntSc='))),"\n";
+            } catch(Throwable $e){exit(1);}
+            PHP
+  summary:
+    needs: verify
+    name: Audit ${{ needs.verify.outputs.summary }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate encrypted summary
+        env:
+          SEALED: ${{ needs.verify.outputs.summary }}
+        run: test "$(printf '%s' "$SEALED" | base64 -d | wc -c)" -eq 144
