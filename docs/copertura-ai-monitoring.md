@@ -1,4 +1,4 @@
-# Copertura Centro AI Monitoring
+# Copertura Centro AI
 
 La ricerca consulta il database di Centro su richiesta e restituisce pagine da 25, 50 o 100 record. Le autorizzazioni si valutano prima di cercare, filtrare o aprire una scheda. Valgono il modulo concesso, il ruolo attuale del proprietario, gli ambiti cliente/progetto e gli eventuali vincoli su utente e partecipazione. I collegamenti restano nel portale privato e ogni apertura ricalcola l'accesso. Il registro incrementale continua a usare l'acquisizione condivisa.
 
@@ -7,17 +7,17 @@ La ricerca consulta il database di Centro su richiesta e restituisce pagine da 2
 | Sezione | Consultabile nella versione locale | Mancante o escluso |
 |---|---|---|
 | Dashboard | I dati sottostanti coperti da progetti, task, richieste, calendario e stato fonti | Widget, personalizzazioni e riepiloghi specifici della dashboard |
-| Clienti | Ricerca per nome, ragione sociale, ID e partita IVA, scheda con dati fiscali e recapiti già presenti, collegamenti a contatti, progetti, task, richieste e documenti di progetto autorizzati | Filiali come relazioni esplicite e note libere |
-| Progetti | Nome, cliente, stato, contatori dei task visibili, task con scadenza, richieste, fasi già salvate e documenti di progetto | Messaggi, descrizioni libere e contenuti binari Drive. Le integrazioni WordPress e Figma espongono solo lo stato operativo |
+| Clienti | Ricerca per nome, ragione sociale, ID e partita IVA, scheda con dati fiscali e recapiti già presenti, filiali e cliente principale visibili, collegamenti a contatti, progetti, task, richieste e documenti di progetto autorizzati | Note libere |
+| Progetti | Nome, cliente, stato, contatori dei task visibili, task con scadenza, richieste, fasi già salvate con attività collegate e documenti di progetto | Messaggi, descrizioni libere e contenuti binari Drive. Le integrazioni WordPress e Figma espongono solo lo stato operativo |
 | Task | Stato, priorità, ricorrenze, scadenze, assegnatari e follower consentiti dalla connessione, dipendenze autorizzate con link e indicazione di blocco | Testi liberi, contenuto degli allegati, collegamenti esterni e assegnatari fuori dall'ambito utenti. Una dipendenza non autorizzata resta anonima |
 | Richieste clienti | Oggetto, stato, aggiornamenti e collegamenti quando cliente e progetto sono entrambi autorizzati, con la casella del proprietario. Richieste parziali o senza associazioni con consenso separato | Richieste di altre caselle, corpo messaggi, allegati, accesso alla casella e credenziali Gmail |
 | Calendario | Riunioni autorizzate, periodi, stato e fonte, festività e indisponibilità approvate | Calendari e riunioni esterni oltre le informazioni già importate, token e link privati |
-| Documenti | Titolo, categoria e lettura dei documenti aziendali ammessi per destinatario. Metadati dei file e delle risorse di progetto collegati al cliente o progetto | Contenuto, URL di storage, versioni, contenuto Drive, documenti del personale come compensi, contratti e documenti d'identità, messaggi e gruppi aziendali |
+| Documenti | Titolo, categoria, anno, formato, dimensione e stato di lettura dei documenti aziendali ammessi per destinatario. Metadati dei file e delle risorse di progetto collegati al cliente o progetto | Contenuto, URL di storage, versioni, contenuto Drive, documenti del personale come compensi, contratti e documenti d'identità, messaggi e gruppi aziendali |
 | Password | Conteggio aggregato di rotazioni dichiarate nelle raccolte ammesse | Vault e singoli elementi, password, URL di accesso, token, codici, hash e metadati dei segreti |
 | Preferiti | — | Preferenze e collegamenti personali |
 | Strumenti | Stato delle proprie operazioni Airmail, conversioni video, SMTP, test SMTP e cancellazione di siti di test secondo i ruoli | File, cronologia integrale, indirizzi tecnici, configurazioni, identificativi esterni e risultati contenenti segreti |
 | Assenze | Fasce di indisponibilità approvate visibili all'agente | Motivi, note, documenti giustificativi, presenze complete, report amministrativi e rettifiche |
-| Social, Newsletter, SEO | Cliente, servizio, cadenza, responsabile autorizzato e ultimo task completato visibile | Piano editoriale e dettagli delle lavorazioni |
+| Social, Newsletter, SEO | Cliente, servizio, cadenza, responsabile autorizzato e ultimo task completato visibile e attività per cliente e servizio | Calendario editoriale esterno, note e link privati |
 | ADV | — | ADV/Ads rimane escluso secondo il vincolo precedente |
 | Notifiche | Stato e tipo delle proprie notifiche legate a task autorizzati | Altri tipi e messaggi completi |
 | Utenti | Nomi di assegnatari e follower già autorizzati nella scheda task. Rubrica operativa con nome, funzione, reparto, divisione e telefono aziendale per gli utenti compresi nell’ambito e con i permessi di amministrazione richiesti | Informazioni personali e contrattuali, credenziali |
@@ -50,3 +50,21 @@ Il filtro `period=active` verifica la sovrapposizione delle date pianificate, `p
 **Collegamento alla fonte.** Contenuti binari Drive, riepiloghi specifici della dashboard, storico completo strumenti e altre viste non integrate restano fuori. I dettagli liberi possono contenere segreti e sono esclusi. Le schede documento non segnano aperture o letture.
 
 **Autorizzazione.** La visibilità resta limitata all'intersezione tra ruolo, moduli, selezioni di record e partecipazione. Un modulo negato restituisce 403 in ricerca. Per un singolo record il 404 è uguale per assenza e accesso negato. Per fonti non inizializzate il portale segnala indisponibilità. I campi vuoti vengono indicati come dati assenti.
+
+## Uso diretto dal Dot
+
+La ricerca legge Centro su richiesta. Chiamare lo strumento snapshot con il modulo e i filtri necessari. Per aprire una scheda, passare entity_type ed entity_id a item come type e id. Ogni voce di `details.related` è un insieme di parametri per una nuova ricerca paginata. Descrive un percorso disponibile, senza anticipare se ci saranno risultati. Le autorizzazioni vengono ricalcolate a ogni passo.
+
+- `parent_client_id` cerca le filiali verificando anche la capogruppo.
+- `section_id` richiede accesso alle fasi e controlla la corrispondenza del progetto.
+- `service_id` insieme a `client_id` richiede una scheda editoriale autorizzata.
+- `recurring=1` seleziona attività già salvate con ricorrenza attiva. Le attività semplicemente previste non generano risultati.
+- Nei risultati esterni controllare `sources`. Un elenco vuoto con sincronizzazione obsoleta, ignota, in errore o assente non garantisce che la fonte remota sia vuota. Drive resta limitato ai metadati locali. Nessuna lettura dei file remoti o verifica degli ACL remoti.
+
+Per i controlli periodici conservare il cursore per agente e insieme di moduli. Dopo la prima lettura usare events con events_cursor, poi memorizzare next_cursor dopo aver elaborato ciascuna pagina. Continuare finché has_more è vero. Il cursore riguarda i moduli e non i filtri di ricerca. Se scade, inizializzare una nuova lettura. Le pagine di eventi caricano i record visibili e le loro relazioni in batch. Una richiesta senza nuovi eventi evita le query sui moduli.
+
+## Dipendenze conservate
+
+Il registro incrementale richiede ancora monitoring:capture. La sua rimozione richiederebbe una fonte alternativa affidabile anche per cancellazioni e revoche. I portali restano disponibili per connessioni browser esistenti e per Dotta legacy. Per dismetterli verificare prima l’uso di ciascuna connessione, migrare i proprietari con consenso e provare i loro controlli pianificati. Le API Bearer legacy rimangono separate da OAuth. Le email restano disattivate. Nessuna modifica alle configurazioni di produzione o al calendario dei job.
+
+La scelta Solo MCP vale per le nuove connessioni. Il campo password_hash vuoto blocca l’accesso tramite password e non equivale a una password vuota valida. Impostare una password dedicata abilita il portale e invalida le precedenti autorizzazioni. Il rinnovo OAuth resta soggetto alla scadenza, alla revoca e ai permessi effettivi. La selezione di tutti i moduli non estende le selezioni di clienti, progetti o altri utenti.

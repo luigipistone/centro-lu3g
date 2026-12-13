@@ -1,4 +1,4 @@
-# Centro AI Monitoring — pre-deploy
+# Centro AI — collegare gli agenti
 
 **Stato:** implementazione locale, da approvare prima della pubblicazione.
 Nessuna modifica o migrazione in produzione, nessun invio email.
@@ -6,7 +6,7 @@ Nessuna modifica o migrazione in produzione, nessun invio email.
 ## Collegare un agente (dopo il deploy)
 
 1. Accedere al Centro con il proprio account attivo. Da **Profilo → Sicurezza →
-   Centro AI Monitoring**, oppure `/monitoring/ai`, aprire la gestione.
+   Centro AI**, oppure `/monitoring/ai`, aprire la gestione.
 2. Assegnare un nome univocamente riconoscibile, una scadenza (massimo un anno),
    i moduli di lettura, i clienti/progetti specifici o l'opzione esplicita
    "tutti consentiti". Se nessun ambito è indicato, non vengono concessi
@@ -14,10 +14,13 @@ Nessuna modifica o migrazione in produzione, nessun invio email.
    le appartenenze effettive del proprietario. I metadati degli altri utenti
    non sono concessi per default; solo un superadmin può esplicitamente
    autorizzare il team nei moduli che già lo prevedono.
-3. Impostare una password agente di 20–72 byte, diversa da quella del Centro,
-   e confermare la password Centro. Non condividerla in chat, URL, email o log.
-4. **Browser:** aprire il link privato della connessione
-   `/monitoring/ai/agents/{uuid}`; autenticarsi con la password dedicata.
+3. Lasciare selezionato **Solo MCP con OAuth** per usare un Dot o un client
+   compatibile. Confermare con la password del proprio account esclusivamente nel
+   Centro. Copiare l’URL del server. L’agente non riceve la password.
+4. Per abilitare anche il portale privato, deselezionare Solo MCP in creazione
+   oppure impostare una password agente nella modifica della connessione.
+   Usare 20–72 byte e una password diversa da quella del Centro.
+   Il portale è disponibile su `/monitoring/ai/agents/{uuid}`.
    Il portale non crea una sessione utente Centro. Cookie distinto Secure,
    HttpOnly, SameSite Strict, path per agente, inattività 30 min e massimo 8h.
    Snapshot, eventi, health e dettagli usano i filtri/paginazione Monitoring.

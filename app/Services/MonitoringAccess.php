@@ -71,7 +71,7 @@ class MonitoringAccess
         return $connection instanceof \App\Models\AiMonitoringContext ? $connection->created_by : DB::table('users')->where('email', self::EMAIL)->value('id');
     }
 
-    public function modules(Request $request, ApiConnection $connection): array
+    public function modules(Request $request, ApiConnection $connection, ?array &$allowed = null): array
     {
         $user = self::referenceUser($connection);
         $allowed = $user ? self::allowedModules($connection, $user) : [];

@@ -48,7 +48,7 @@ class MonitoringController extends Controller
             }
             $params = [];
             $fields = match ($endpoint) {
-                'snapshot' => ['q', 'person', 'period', 'parent_id', 'task_id', 'modules', 'from', 'to', 'strict_period', 'limit', 'cursor', 'status', 'priority', 'client_id', 'project_id', 'updated_since', 'assigned_to_me', 'followed_by_me'],
+                'snapshot' => ['parent_client_id','section_id','recurring','service_id','q', 'person', 'period', 'parent_id', 'task_id', 'modules', 'from', 'to', 'strict_period', 'limit', 'cursor', 'status', 'priority', 'client_id', 'project_id', 'updated_since', 'assigned_to_me', 'followed_by_me'],
                 'events' => ['modules', 'cursor', 'limit'], 'health' => ['modules'], default => [],
             };
             foreach ($fields as $field) {
@@ -56,7 +56,7 @@ class MonitoringController extends Controller
                     'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100],
                     'from', 'to' => ['type' => 'string', 'format' => 'date'],
                     'updated_since' => ['type' => 'string', 'format' => 'date-time'],
-                    'assigned_to_me', 'followed_by_me', 'strict_period' => ['type' => 'integer', 'enum' => [0, 1]],
+                    'assigned_to_me', 'followed_by_me', 'strict_period', 'recurring' => ['type' => 'integer', 'enum' => [0, 1]],
                     default => ['type' => 'string'],
                 };
                 $params[] = ['name' => $field, 'in' => 'query', 'schema' => $schema];
@@ -85,18 +85,21 @@ class MonitoringController extends Controller
         [$c, $user] = $this->access->context($r);
         [$captureId,$captureFingerprint,$bindingFingerprint]=$this->captureSource($c,$user);
         $filters = $r->validate([
-            'period' => 'sometimes|in:active,due', 'person' => 'sometimes|string|min:2|max:120',
+            'parent_client_id'=>'sometimes|uuid', 'section_id'=>'sometimes|uuid', 'service_id' => 'sometimes|uuid', 'recurring' => 'sometimes|boolean', 'period' => 'sometimes|in:active,due', 'person' => 'sometimes|string|min:2|max:120',
             'parent_id' => 'sometimes|uuid', 'task_id' => 'sometimes|uuid', 'q' => 'sometimes|string|min:2|max:120', 'strict_period' => 'sometimes|boolean', 'modules' => 'sometimes|string|max:1000', 'from' => 'sometimes|date_format:Y-m-d', 'to' => 'sometimes|date_format:Y-m-d'.($r->filled('from') ? '|after_or_equal:from' : ''), 'limit' => 'sometimes|integer|min:1|max:100', 'cursor' => 'sometimes|string|max:4096', 'status' => 'sometimes|string|max:40', 'priority' => 'sometimes|string|max:40', 'client_id' => 'sometimes|uuid', 'project_id' => 'sometimes|uuid', 'updated_since' => 'sometimes|date', 'assigned_to_me' => 'sometimes|boolean', 'followed_by_me' => 'sometimes|boolean']);
-        $modules = $this->access->modules($r, $c);
+        $modules = $this->access->modules($r, $c, $allowed);
         $limit = (int) ($filters['limit'] ?? 100);
         $legacyFilters = array_diff_key($filters, ['cursor' => true]);
         // GET parameters arrive as strings, MCP arguments as typed JSON.
-        foreach (['limit', 'assigned_to_me', 'followed_by_me', 'strict_period'] as $field) {
+        foreach (['limit', 'recurring', 'assigned_to_me', 'followed_by_me', 'strict_period'] as $field) {
             if (isset($filters[$field])) $filters[$field] = (string) (int) $filters[$field];
         }
         $fingerprint = hash('sha256', json_encode([$bindingFingerprint, array_diff_key($filters, ['cursor' => true])]));
         $state = DB::table('monitoring_capture_states')->where('connection_id', $captureId)->where('fingerprint', $captureFingerprint)->first();
         $watermark = $state ? Crypt::encryptString(json_encode(['binding' => hash('sha256', json_encode([$bindingFingerprint, $modules, $state->generation])), 'after' => (int) DB::table('monitoring_events')->where('connection_id', $captureId)->max('id')])) : null;
+        // Local rows may still exist when an upstream sync is unavailable.
+        $external = array_intersect($modules, ['drive','requests','unlinked_requests','calendar']);
+        $sources = $external ? app(\App\Services\MonitoringHealth::class)->sources($external, $user) : [];
         $position = [0, ''];
         if ($r->filled('cursor')) {
             try { $decoded = Crypt::decryptString($r->query('cursor')); $payload = json_decode($decoded, true); } catch (\Throwable) { abort(410); }
@@ -110,6 +113,29 @@ class MonitoringController extends Controller
         foreach ($modules as $i => $module) {
             if ($i < $position[0]) continue;
             $q = $this->records->query($c, $module);
+            if (isset($filters['parent_client_id'])) {
+                if ($module !== 'clients') continue;
+                $q->whereIn('parent_client_id', $this->records->query($c,'clients')
+                    ->where('id',$filters['parent_client_id'])->select('id'));
+            }
+            if (isset($filters['section_id'])) {
+                abort_unless(in_array('project_sections',$allowed,true),403);
+                if (!in_array($module,['tasks','calendar','subtasks'],true)) continue;
+                $q->whereIn('project_section_id', $this->records->query($c,'project_sections')
+                    ->whereColumn('project_sections.project_id','tasks.project_id')
+                    ->where('id',$filters['section_id'])->select('id'));
+            }
+            if (isset($filters['service_id'])) {
+                abort_unless(in_array('editorial',$allowed,true) && isset($filters['client_id']),403);
+                $q->whereIn('service_id', $this->records->query($c,'editorial')
+                    ->where('client_id',$filters['client_id'])->select('service_id'));
+                if (!in_array($module, ['projects','editorial','tasks','ongoing','calendar','subtasks'], true)) continue;
+                $q->where('service_id', $filters['service_id']);
+            }
+            if (isset($filters['recurring'])) {
+                if (!in_array($module, ['tasks','ongoing','calendar','subtasks'], true)) continue;
+                $q->where('recurring_enabled', (bool) $filters['recurring']);
+            }
             $task = in_array($module, ['tasks', 'calendar', 'ongoing', 'subtasks'], true);
             if (isset($filters['parent_id'])) {
                 if (!$task) continue;
@@ -189,19 +215,24 @@ class MonitoringController extends Controller
             }
             if (!$task && (isset($filters['assigned_to_me']) || isset($filters['followed_by_me']))) $q->whereRaw('1 = 0');
             if ($i === $position[0]) $q->where('id', '>', $position[1]);
-            $rows = $q->orderBy('id')->limit($limit + 1)->get();
-            // New multi-agent reads use the existing capture batch projection.
-            // Legacy Monitoring/Bearer and Dotta serialization remains unchanged.
-            $loaded = $c instanceof \App\Models\AiMonitoringContext && $rows->isNotEmpty()
-                ? app(\App\Services\MonitoringCaptureBatch::class)->load($c,$module,$rows->take(max(0,$limit-count($data))),$user,MonitoringAccess::role($user),MonitoringAccess::allowedModules($c,$user))
-                : [];
+            $remaining = $limit - count($data);
+            $rows = $q->orderBy('id')->limit($remaining + 1)->get();
+            $loaded = $this->preload($c, $module, $rows->take($remaining), $user, $allowed);
             foreach ($rows as $row) {
-                if (count($data) === $limit) return response()->json($this->envelope($data, Crypt::encryptString(json_encode(['fingerprint' => $fingerprint, 'position' => $next, 'watermark' => $watermark]))) + ['events_cursor' => $watermark]);
+                if (count($data) === $limit) return response()->json($this->envelope($data, Crypt::encryptString(json_encode(['fingerprint' => $fingerprint, 'position' => $next, 'watermark' => $watermark]))) + ['events_cursor' => $watermark, 'sources' => $sources]);
                 $data[] = $this->records->serialize($c, $module, $row, $user, $loaded[$row->id] ?? null);
                 $next = [$i, $row->id];
             }
         }
-        return response()->json($this->envelope($data) + ['events_cursor' => $watermark]);
+        return response()->json($this->envelope($data) + ['events_cursor' => $watermark, 'sources' => $sources]);
+    }
+
+    private function preload($connection, string $module, $rows, string $user, array $allowed): array
+    {
+        if ($rows->isEmpty() || !in_array($module, ['tasks','ongoing','calendar','subtasks','inventory','projects'], true)) return [];
+        return app(\App\Services\MonitoringCaptureBatch::class)->load(
+            $connection, $module, $rows, $user, MonitoringAccess::role($user), $allowed
+        );
     }
 
     public function item(Request $r, string $type, string $id)
@@ -226,7 +257,7 @@ class MonitoringController extends Controller
     {
         [$c, $user] = $this->access->context($r);
         $r->validate(['cursor' => 'sometimes|string|max:4096', 'limit' => 'sometimes|integer|min:1|max:100']);
-        $modules = $this->access->modules($r, $c);
+        $modules = $this->access->modules($r, $c, $allowed);
         [$captureId,$fingerprint,$bindingFingerprint]=$this->captureSource($c,$user);
         $state = DB::table('monitoring_capture_states')->where('connection_id', $captureId)->first();
         abort_unless($state && $state->fingerprint === $fingerprint, $r->filled('cursor') ? 410 : 503, 'Registro eventi non inizializzato.');
@@ -245,6 +276,12 @@ class MonitoringController extends Controller
             // Apply the grant inside the event query, before counting/pagination.
             // A hidden event never changes has_more or the visible result size.
             $watermark = (int) ((clone $query)->max('id') ?? $after);
+            if ($watermark === $after) {
+                $cursor = Crypt::encryptString(json_encode(['binding'=>$binding, 'after'=>$after]));
+                $response = $this->envelope([], $cursor);
+                $response['has_more'] = false;
+                return response()->json($response);
+            }
             $query->where('id', '<=', $watermark)->where(function ($visible) use ($c, $modules) {
                 $visible->whereRaw('1 = 0');
                 foreach ($modules as $module) {
@@ -254,11 +291,18 @@ class MonitoringController extends Controller
         }
         $rows = $query->orderBy('id')->limit($limit + 1)->get();
         $data = [];
-        foreach ($rows->take($limit) as $event) {
+        $page = $rows->take($limit);
+        $records = $loaded = [];
+        foreach ($page->groupBy('module') as $module => $events) {
+            $records[$module] = $this->records->query($c, $module)
+                ->whereIn('id', $events->pluck('entity_id')->unique()->values()->all())->get()->keyBy('id');
+            $loaded[$module] = $this->preload($c, $module, $records[$module], $user, $allowed);
+        }
+        foreach ($page as $event) {
             $after = $event->id;
-            $record = $this->records->query($c, $event->module)->where('id', $event->entity_id)->first();
+            $record = $records[$event->module]->get($event->entity_id);
             if (!$record && ($c instanceof \App\Models\AiMonitoringContext || $event->event_type !== 'removed_from_view')) continue;
-            $item = $record ? $this->records->serialize($c, $event->module, $record, $user) : ['entity_id' => $event->entity_id, 'entity_type' => $event->module];
+            $item = $record ? $this->records->serialize($c, $event->module, $record, $user, $loaded[$event->module][$record->id] ?? null) : ['entity_id' => $event->entity_id, 'entity_type' => $event->module];
             $data[] = [...$item, 'event_id' => $ai ? hash_hmac('sha256', $c->id.':'.$event->id, config('app.key')) : (string) $event->id, 'event_type' => $event->module.'.'.$event->event_type, 'changed_at' => \Carbon\Carbon::parse($event->changed_at, 'Europe/Rome')->toIso8601String(), 'changed_fields' => $record && !($c instanceof \App\Models\AiMonitoringContext) ? json_decode($event->changed_fields, true) : []];
         }
         if ($ai && $rows->count() <= $limit) $after = $watermark;

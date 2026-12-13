@@ -50,9 +50,11 @@ class AiMonitoringController extends Controller
         $base = $this->access->ownerContext($owner);
         $modules = MonitoringAccess::allowedModules($base, $owner);
         $records = app(MonitoringRecords::class);
-        $clients = in_array('clients', $modules) ? $records->query($base, 'clients')->orderBy('name')->get() : collect();
-        $projects = in_array('projects', $modules) ? $records->query($base, 'projects')->orderBy('name')->get() : collect();
-        $connections = DB::table('ai_monitoring_connections')->where('owner_id', $owner)->orderByDesc('created_at')->get(['id', 'name', 'scopes', 'policy', 'expires_at', 'revoked_at', 'last_access_at']);
+        $clients = in_array('clients', $modules) ? $records->query($base, 'clients')->select('id','name')->orderBy('name')->get() : collect();
+        $projects = in_array('projects', $modules) ? $records->query($base, 'projects')->select('id','name')->orderBy('name')->get() : collect();
+        $connections = DB::table('ai_monitoring_connections')->where('owner_id', $owner)->orderByDesc('created_at')
+            ->select(['id', 'name', 'scopes', 'policy', 'expires_at', 'revoked_at', 'last_access_at'])
+            ->selectRaw("CASE WHEN password_hash = '' THEN 0 ELSE 1 END AS portal_enabled")->get();
         $logs = DB::table('ai_monitoring_access_logs')->whereIn('connection_id', $connections->pluck('id'))->orderByDesc('id')->limit(100)->get();
 
         return $this->page('ai-monitoring-manage', compact('connections', 'modules', 'clients', 'projects', 'logs') + ['owner' => $r->user()->name, 'superadmin' => MonitoringAccess::role($owner) === 'superadmin']);
@@ -69,7 +71,8 @@ class AiMonitoringController extends Controller
             'clients' => 'sometimes|array|max:2000', 'clients.*' => 'uuid', 'projects' => 'sometimes|array|max:2000', 'projects.*' => 'uuid', 'clients_all' => 'sometimes|boolean', 'projects_all' => 'sometimes|boolean', 'team_all' => 'sometimes|boolean',
             'expiration_mode' => 'sometimes|required|in:dated,never',
             'expires_at' => 'exclude_if:expiration_mode,never|required|date_format:Y-m-d|after_or_equal:today|before_or_equal:'.now()->addYear()->toDateString(),
-            'password' => ($old ? 'nullable' : 'required').'|string|min:20|max:72|confirmed', 'current_password' => 'required|string']);
+            'mcp_only' => $old ? 'prohibited' : 'sometimes|boolean',
+            'password' => ($old ? 'nullable' : 'exclude_if:mcp_only,1|required').'|string|min:20|max:72|confirmed', 'current_password' => 'required|string']);
         abort_unless(Hash::check($data['current_password'], $r->user()->password), 403);
         if (! empty($data['password'])) {
             abort_if(strlen($data['password']) > 72 || Hash::check($data['password'], $r->user()->password), 422);
@@ -117,7 +120,7 @@ class AiMonitoringController extends Controller
         $row = $this->access->connection($connection);
         $c = $row ? $this->access->effective($row) : null;
         $password = $r->input('password');
-        if (! $c || ! is_string($password) || strlen($password) > 72 || ! Hash::check($password, $row->password_hash)) {
+        if (! $c || $row->password_hash === '' || ! is_string($password) || strlen($password) > 72 || ! Hash::check($password, $row->password_hash)) {
             return $this->page('monitoring-dotta', ['mode' => 'login', 'aiConnection' => $connection, 'message' => 'Accesso non valido.'], 401);
         }
         app(MonitoringBrowserRemember::class)->forget($r,false,$connection);

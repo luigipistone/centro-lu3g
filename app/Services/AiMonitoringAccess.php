@@ -138,7 +138,10 @@ class AiMonitoringAccess
             DB::table('ai_monitoring_owners')->insertOrIgnore(['owner_id' => $owner, 'capture_id' => (string) Str::uuid()]);
             $values = ['name' => $data['name'], 'scopes' => json_encode(['monitoring:read', ...array_map(fn ($m) => "monitoring:$m:read", $data['modules'])]),
                 'policy' => json_encode($policy), 'version' => (string) Str::uuid(), 'expires_at' => $withoutExpiry ? null : Carbon::parse($data['expires_at'])->endOfDay(), 'updated_at' => now()];
-            if (! empty($data['password'])) {
+            // The existing column is NOT NULL. An empty value disables password login.
+            if (!$old && !empty($data['mcp_only'])) {
+                $values['password_hash'] = '';
+            } elseif (! empty($data['password'])) {
                 $values['password_hash'] = Hash::make($data['password']);
             }
             if ($old) {

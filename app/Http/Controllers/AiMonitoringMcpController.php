@@ -35,18 +35,18 @@ class AiMonitoringMcpController extends Controller
         $limit = ['type' => 'integer', 'minimum' => 1, 'maximum' => 100];
         $cursor = ['type' => 'string'];
         $snapshot = ['q' => ['type' => 'string'], 'modules' => $modules, 'limit' => $limit, 'cursor' => $cursor];
-        foreach (['person', 'period', 'task_id', 'parent_id', 'from', 'to', 'status', 'priority', 'client_id', 'project_id', 'updated_since'] as $field) {
+        foreach (['parent_client_id','section_id','service_id', 'person', 'period', 'task_id', 'parent_id', 'from', 'to', 'status', 'priority', 'client_id', 'project_id', 'updated_since'] as $field) {
             $snapshot[$field] = ['type' => 'string'];
         }
-        foreach (['assigned_to_me', 'followed_by_me'] as $field) {
+        foreach (['assigned_to_me', 'followed_by_me', 'recurring'] as $field) {
             $snapshot[$field] = ['type' => 'boolean'];
         }
         $snapshot['period'] = ['type'=>'string', 'enum'=>['active','due'], 'description'=>'Scheduled overlap or due date. Only records already created.'];
         $defs = [
-            'centro_monitoring_snapshot' => ['Read paginated authorized records', $snapshot, []],
-            'centro_monitoring_events' => ['Read incremental authorized events', ['modules' => $modules, 'limit' => $limit, 'cursor' => $cursor], []],
+            'centro_monitoring_snapshot' => ['Search by q (name or ID), filter by client_id, project_id, parent_id, task_id or person. Use health for authorized modules. Use next_cursor with unchanged filters. Only stored tasks, never forecasts.', $snapshot, []],
+            'centro_monitoring_events' => ['Pass snapshot events_cursor with the same modules, then persist next_cursor even on empty pages. Follow has_more.', ['modules' => $modules, 'limit' => $limit, 'cursor' => $cursor], []],
             'centro_monitoring_health' => ['Read source availability and capture status', ['modules' => $modules], []],
-            'centro_monitoring_item' => ['Read one authorized record', ['type' => ['type' => 'string'], 'id' => ['type' => 'string']], ['type', 'id']],
+            'centro_monitoring_item' => ['Use entity_type and entity_id as type and id. Follow details.related via snapshot. Client VAT is details.vat_number.', ['type' => ['type' => 'string'], 'id' => ['type' => 'string']], ['type', 'id']],
         ];
         $tools = [];
         foreach ($defs as $name => [$description,$properties,$required]) {
@@ -98,7 +98,7 @@ class AiMonitoringMcpController extends Controller
             $this->access->log($c, 'mcp', 'initialize', 200);
             $version = $params['protocolVersion'] ?? '';
 
-            return $this->rpc($id, ['protocolVersion' => in_array($version, self::VERSIONS, true) ? $version : self::VERSIONS[array_key_last(self::VERSIONS)], 'capabilities' => ['tools' => (object) []], 'serverInfo' => ['name' => 'Centro AI Monitoring', 'version' => '1.0.0']]);
+            return $this->rpc($id, ['protocolVersion' => in_array($version, self::VERSIONS, true) ? $version : self::VERSIONS[array_key_last(self::VERSIONS)], 'capabilities' => ['tools' => (object) []], 'serverInfo' => ['name' => 'Centro AI Monitoring', 'title' => 'Centro AI', 'version' => '1.0.0']]);
         }
         if ($method === 'ping') {
             return $this->rpc($id, []);

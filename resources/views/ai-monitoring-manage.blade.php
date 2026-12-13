@@ -1,4 +1,4 @@
-@extends('layouts.monitoring', ['monitoringOwner' => true, 'monitoringTitle' => 'Centro AI Monitoring'])
+@extends('layouts.monitoring', ['monitoringOwner' => true, 'monitoringTitle' => 'Centro AI'])
 @section('subtitle', 'Gestisci in sicurezza le connessioni dei tuoi agenti AI.')
 @section('header-actions')
 <a href="#access-logs" class="btn btn-outline">Registro accessi</a><span class="monitoring-pill">Sola lettura</span><a href="#create-agent" class="btn btn-primary">+ Nuova connessione</a>
@@ -9,14 +9,16 @@
     $active = $connections->filter(fn($c)=>!$c->revoked_at && (!$c->expires_at || \Carbon\Carbon::parse($c->expires_at)->isFuture()))->count();
 @endphp
 @if($errors->any())<div class="surface monitoring-card text-sm text-red-600" role="alert"><strong>Controlla i dati inseriti</strong><ul class="mt-2 list-disc pl-5">@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
-<div class="monitoring-grid mb-4">
-    <div class="surface p-5"><div class="monitoring-muted text-sm">Connessioni attive</div><div class="mt-2 text-3xl font-bold">{{ $active }}</div></div>
-    <div class="surface p-5"><div class="monitoring-muted text-sm">Connessioni totali</div><div class="mt-2 text-3xl font-bold">{{ $connections->count() }}</div></div>
-    <div class="surface p-5"><div class="monitoring-muted text-sm">Acquisizione</div><div class="mt-2 text-3xl font-bold">5 min</div></div>
-</div>
 <section class="surface monitoring-card">
-    <div class="monitoring-row"><div><h2 class="text-lg font-bold text-gray-950">Collegamento MCP</h2><p class="monitoring-muted mt-1 text-sm">Usa l'endpoint con un client compatibile OAuth. Ogni connessione è privata, revocabile e limitata ai tuoi permessi. Nel consenso puoi scegliere “Ricorda agente fino a revoca”, rispettando la scadenza configurata.</p></div><span class="monitoring-pill">OAuth</span></div>
-    <div class="monitoring-panel monitoring-code mt-4">{{ route('monitoring.ai.mcp') }}</div>
+    <div class="monitoring-row">
+        <h2 class="text-lg font-bold text-gray-950">Collega un agente con OAuth</h2>
+        <span class="monitoring-pill">{{ $active }} attive</span>
+    </div>
+    <p class="monitoring-muted mt-2 text-sm">Crea una connessione per ogni agente. Aggiungi questo server MCP nel tuo agente, scegli OAuth e autorizza la connessione nel Centro.</p>
+    <div class="monitoring-row mt-4">
+        <code id="mcp-url" class="monitoring-panel monitoring-code">{{ route('monitoring.ai.mcp') }}</code>
+        <button type="button" class="btn btn-outline" id="copy-mcp">Copia URL</button>
+    </div>
 </section>
 <h2 class="mb-3 text-lg font-bold text-gray-950">Connessioni AI</h2>
 @php $rows=collect([null])->concat($connections); @endphp
@@ -34,7 +36,11 @@
         <div><div class="monitoring-muted text-xs">Scadenza</div><strong>{{ $row->expires_at ?? 'Fino a revoca' }}</strong></div>
     </div>
     <div class="monitoring-panel mb-4 text-sm"><div class="monitoring-muted mb-2 text-xs font-semibold">Moduli autorizzati</div><div class="flex flex-wrap gap-2">@foreach($selected as $scope)@php $key=explode(':',$scope)[1]??''; @endphp @if(isset($moduleLabels[$key]))<span class="monitoring-pill">{{ $moduleLabels[$key] }}</span>@endif @endforeach</div><p class="mt-3 monitoring-muted">Clienti: {{ ($policy['clients']['all']??false) ? 'Tutti autorizzati' : count($policy['clients']['ids']??[]) }} · Progetti: {{ ($policy['projects']['all']??false) ? 'Tutti autorizzati' : count($policy['projects']['ids']??[]) }}</p></div>
+    @if($row->portal_enabled && !$row->revoked_at)
     <a class="btn btn-outline mb-4" href="{{ route('monitoring.ai.portal',$row->id) }}">Apri portale privato agente ↗</a>
+    @elseif(!$row->revoked_at)
+    <p class="monitoring-muted mb-4">Solo MCP · Portale disattivato</p>
+    @endif
     @endif
     @if(!$row || !$row->revoked_at)
     <form method="post" action="{{ $row?route('monitoring.ai.update',$row->id):route('monitoring.ai.create') }}" class="monitoring-stack mt-4">@csrf
@@ -52,7 +58,9 @@
                 <label class="monitoring-label mt-2">Data di scadenza<input class="form-control" type="date" name="expires_at" min="{{ now()->toDateString() }}" max="{{ now()->addYear()->toDateString() }}" value="{{ $row ? substr($row->expires_at ?? '', 0, 10) : now()->addMonth()->toDateString() }}"></label>
             </fieldset>
         </div>
-        <fieldset class="monitoring-panel"><legend class="font-semibold text-sm px-2">Moduli di lettura</legend><div class="monitoring-grid">@foreach($modules as $module)<label class="monitoring-check"><input type="checkbox" name="modules[]" value="{{ $module }}" @checked(in_array("monitoring:$module:read",$selected))> {{ $moduleLabels[$module]??$module }}</label>@endforeach</div></fieldset>
+        <fieldset class="monitoring-panel"><legend class="font-semibold text-sm px-2">Moduli di lettura</legend>
+            <p class="monitoring-muted text-sm">L’agente può leggere solo i dati che puoi vedere e che selezioni qui.</p>
+            <button type="button" class="btn btn-outline my-2" data-select-modules>Seleziona tutti i moduli visibili</button><div class="monitoring-grid">@foreach($modules as $module)<label class="monitoring-check"><input type="checkbox" name="modules[]" value="{{ $module }}" @checked(in_array("monitoring:$module:read",$selected))> {{ $moduleLabels[$module]??$module }}</label>@endforeach</div></fieldset>
         <fieldset class="monitoring-panel"><legend class="font-semibold text-sm px-2">Ambiti espliciti</legend><p class="monitoring-muted mb-3 text-xs">Nessun cliente o progetto è concesso se non selezionato.</p>
             <div class="monitoring-grid">
                 <div><label class="monitoring-check mb-2"><input type="checkbox" name="clients_all" value="1" @checked($policy['clients']['all']??false)> Tutti i clienti consentiti</label><label class="monitoring-label">Clienti<select class="form-control min-h-32" multiple name="clients[]">@foreach($clients as $client)<option value="{{ $client->id }}" @selected(in_array($client->id,$policy['clients']['ids']??[]))>{{ $client->name }}</option>@endforeach</select></label></div>
@@ -60,12 +68,15 @@
             </div>
             @if($superadmin)<label class="monitoring-check mt-4"><input type="checkbox" name="team_all" value="1" @checked($policy['users']['all']??false)> Metadati team autorizzati (altrimenti solo personali)</label>@endif
         </fieldset>
+        @unless($row)
+        <label class="monitoring-check"><input type="checkbox" name="mcp_only" value="1" checked> Solo MCP con OAuth. Deseleziona per abilitare anche il portale privato.</label>
+        @endunless
         <div class="monitoring-grid">
-            <label class="monitoring-label">Password agente (20–72 byte{{ $row?', lascia vuoto per mantenerla':'' }})<input class="form-control" name="password" type="password" autocomplete="new-password" @required(!$row)></label>
+            <label class="monitoring-label">Password agente (20–72 byte{{ $row ? ($row->portal_enabled ? ', lascia vuoto per mantenerla' : ', imposta per abilitare il portale') : '' }})<input class="form-control" name="password" type="password" autocomplete="new-password"></label>
             <label class="monitoring-label">Conferma password agente<input class="form-control" name="password_confirmation" type="password" autocomplete="new-password"></label>
             <label class="monitoring-label">Password attuale Centro<input class="form-control" name="current_password" type="password" autocomplete="current-password" required></label>
         </div>
-        <div><button class="btn btn-primary" type="submit">Salva e invalida sessioni precedenti</button></div>
+        <div><button class="btn btn-primary" type="submit">{{ $row ? 'Salva e invalida sessioni precedenti' : 'Crea connessione' }}</button></div>
     </form>
     @if($row)<form method="post" class="mt-3" action="{{ route('monitoring.ai.revoke',$row->id) }}">@csrf<button class="btn btn-outline text-red-600" type="submit">Revoca definitivamente</button></form>@endif
     @endif
@@ -76,6 +87,39 @@
 
 @section('scripts')
 <script nonce="{{ $nonce }}">
+    document.getElementById('copy-mcp').addEventListener('click', async event => {
+        const button = event.currentTarget;
+        try {
+            await navigator.clipboard.writeText(document.getElementById('mcp-url').textContent.trim());
+            button.textContent = 'URL copiato';
+        } catch { button.textContent = 'Copia manualmente l’URL'; }
+    });
+    document.querySelectorAll('[data-select-modules]').forEach(button => {
+        const boxes = Array.from(button.closest('fieldset').querySelectorAll('input[name="modules[]"]'));
+        const allSelected = () => boxes.every(box => box.checked);
+        const update = () => {
+            button.textContent = allSelected() ? 'Deseleziona tutti' : 'Seleziona tutti i moduli visibili';
+        };
+        button.addEventListener('click', () => {
+            const select = !allSelected();
+            boxes.forEach(box => box.checked = select);
+            update();
+        });
+        boxes.forEach(box => box.addEventListener('change', update));
+        update();
+    });
+    document.querySelectorAll('[name=mcp_only]').forEach(toggle => {
+        const update = () => {
+            for (const field of ['password', 'password_confirmation']) {
+                const input = toggle.form.elements.namedItem(field);
+                input.disabled = toggle.checked;
+                input.required = !toggle.checked;
+                input.closest('label').hidden = toggle.checked;
+            }
+        };
+        toggle.addEventListener('change', update);
+        update();
+    });
     document.querySelectorAll('[data-monitoring-expiration]').forEach(fieldset => {
         const date = fieldset.querySelector('input[type=date]');
         const update = () => {

@@ -10,6 +10,13 @@ class MonitoringHealth
     public function sources(array $modules, string $user): array
     {
         $sources = array_map(fn ($m) => ['module' => $m, 'status' => 'unknown', 'data_as_of' => null, 'last_success_at' => null, 'last_attempt_at' => null, 'error_code' => null], $modules);
+        if (in_array('drive', $modules, true)) {
+            $index = array_search('drive', array_column($sources, 'module'), true);
+            $sources[$index]['content_access'] = 'metadata_only';
+            if (app(GoogleDriveStorage::class)->root() === '') {
+                $sources[$index]['status'] = 'not_configured';
+            }
+        }
         if (in_array('calendar', $modules, true)) {
             foreach (['google_calendar' => 'google_calendar_settings', 'teamleader' => 'teamleader_settings'] as $name => $table) {
                 $sources[] = $this->sync($name, DB::table($table));

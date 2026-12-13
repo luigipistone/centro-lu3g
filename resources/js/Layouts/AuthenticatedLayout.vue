@@ -366,7 +366,7 @@ const groups = computed(() => {
                 permitted('favorites.index', 'Preferiti', Bookmark, 'favorites.view'),
                 permitted('tools.index', 'Strumenti', Wrench, 'tools.view'),
                 permitted('absences.index', 'Assenze', CalendarX, 'absences.manage'),
-                permitted('monitoring.ai.manage', 'AI Monitoring', WandSparkles),
+                permitted('monitoring.ai.manage', 'Centro AI', WandSparkles),
             ]),
         },
         {

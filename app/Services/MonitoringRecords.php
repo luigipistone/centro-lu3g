@@ -188,16 +188,45 @@ class MonitoringRecords
     public function detail(ApiConnection $connection, string $module, object $row, string $user): array
     {
         $result = $this->serialize($connection, $module, $row, $user);
+        $allowed = MonitoringAccess::allowedModules($connection, $user);
+        // Navigation hints only. Snapshot rechecks scope before reading any target.
+        $related = [];
+        $link = static function (array $targets, array $filters) use ($allowed, &$related) {
+            foreach (array_intersect($targets, $allowed) as $target) {
+                $related[] = ['modules'=>$target] + $filters;
+            }
+        };
+        if ($module === 'clients') {
+            $link(['clients'], ['parent_client_id'=>$row->id]);
+            $link(['projects','tasks','requests','project_files','project_sections','client_contacts','ongoing','subtasks','calendar','editorial','unlinked_requests'], ['client_id'=>$row->id]);
+        } elseif ($module === 'projects') {
+            $link(['tasks','requests','project_files','project_sections','drive','subtasks','calendar','unlinked_requests','wordpress','figma','ai_agency'], ['project_id'=>$row->id]);
+        } elseif ($module === 'project_sections') {
+            $link(['tasks','calendar','subtasks'], ['project_id'=>$row->project_id, 'section_id'=>$row->id]);
+        } elseif ($module === 'editorial') {
+            $link(['tasks','ongoing','subtasks','calendar'], ['client_id'=>$row->client_id, 'service_id'=>$row->service_id]);
+        } elseif (in_array($module, ['tasks','ongoing','subtasks'], true)) {
+            $link(['drive','comments','notifications','requests','unlinked_requests'], ['task_id'=>$row->id]);
+            if (!$row->parent_task_id) {
+                $link($module === 'ongoing' ? ['subtasks'] : ['tasks','subtasks'], ['parent_id'=>$row->id]);
+            }
+        }
+        $result['details']['related'] = $related;
+        if (in_array($module, ['drive','project_files','documents'], true)) {
+            $result['details']['content_access'] = 'metadata_only';
+        }
         if ($module === 'clients') {
             $profile = DB::table('clients')->where('id', $row->id)->first([
                 'legal_name', 'business_sector', 'vat_number', 'tax_code', 'email', 'phone', 'country', 'street', 'street_number',
                 'postal_code', 'city', 'province', 'created_at',
             ]);
             $result['details'] += (array) $profile;
+            $result['details']['parent_client_id'] = $this->query($connection,'clients')
+                ->whereIn('id',DB::table('clients')->where('id',$row->id)->select('parent_client_id'))->value('id');
         }
         if ($module === 'editorial') {
             $result['details']['service'] = DB::table('services')->where('id', $row->service_id)->value('name');
-            if (in_array('tasks', MonitoringAccess::allowedModules($connection, $user), true)) {
+            if (in_array('tasks', $allowed, true)) {
                 $last = $this->query($connection, 'tasks')->where('client_id', $row->client_id)
                     ->where('service_id', $row->service_id)->where('status', 'done')
                     ->latest('updated_at')->first();
@@ -210,6 +239,10 @@ class MonitoringRecords
                 $result['details']['responsible'] = DB::table('users')->where('id', $owner)->value('name');
             }
         }
+        if ($module === 'documents') {
+            $result['details'] += (array) DB::table('company_documents')->where('id',$row->id)
+                ->first(['document_year','file_mime','file_size']);
+        }
         if ($module === 'inventory') {
             $result['details'] += (array) DB::table('inventory_items')->where('id', $row->item_id)->first(['brand','model','model_year']);
         }
@@ -220,6 +253,12 @@ class MonitoringRecords
             $result['details'] += (array) DB::table('client_contacts')->where('id', $row->id)->first(['email', 'phone']);
         }
         if (in_array($module, ['tasks', 'calendar', 'ongoing', 'subtasks'], true)) {
+            if ($row->project_id && in_array('project_sections',$allowed,true)) {
+                $section = $this->query($connection,'project_sections')->where('project_id',$row->project_id)
+                    ->whereIn('id',DB::table('tasks')->where('id',$row->id)->select('project_section_id'))->first();
+                $result['details']['section_id'] = $section?->id;
+                $result['details']['section_name'] = $section?->name;
+            }
             if ($row->recurring_enabled) {
                 $result['details'] += (array) DB::table('tasks')->where('id', $row->id)
                     ->first(['recurring_mode', 'recurring_weekday', 'recurring_month_day']);

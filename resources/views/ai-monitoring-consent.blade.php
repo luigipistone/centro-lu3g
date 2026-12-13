@@ -1,4 +1,4 @@
-@extends('layouts.monitoring', ['monitoringOwner' => true, 'monitoringTitle' => 'Autorizzazione Centro AI Monitoring'])
+@extends('layouts.monitoring', ['monitoringOwner' => true, 'monitoringTitle' => 'Autorizzazione Centro AI'])
 @section('subtitle', 'Consenso privato per un agente AI · accesso in sola lettura')
 @section('content')
 <section class="surface monitoring-card max-w-3xl">
@@ -10,7 +10,7 @@
         <h3 class="font-semibold">Scegli la connessione da autorizzare</h3>
         @forelse($connections as $c)
         <label class="monitoring-panel flex gap-3 cursor-pointer"><input type="radio" name="connection_id" value="{{ $c->id }}" class="mt-1" required><span class="min-w-0"><strong>{{ $c->name }}</strong><span class="block monitoring-muted text-xs mt-1 break-words">Moduli: {{ implode(', ',json_decode($c->scopes,true)) }}</span><span class="block text-sm mt-2">Ambiti: {{ (json_decode($c->policy,true)['clients']['all']??false)?'Tutti i clienti consentiti':count(json_decode($c->policy,true)['clients']['ids']??[]).' clienti' }} · {{ (json_decode($c->policy,true)['projects']['all']??false)?'Tutti i progetti consentiti':count(json_decode($c->policy,true)['projects']['ids']??[]).' progetti' }}</span><span class="block monitoring-muted text-xs mt-1">{{ $c->expires_at ? 'Scade il '.$c->expires_at : 'Fino a revoca' }}</span></span></label>
-        @empty <p class="monitoring-muted text-sm">Nessuna connessione compatibile. Creane una nella <a class="font-semibold underline" href="{{ route('monitoring.ai.manage') }}">gestione Monitoring</a>.</p> @endforelse
+        @empty <p class="monitoring-muted text-sm">Nessuna connessione compatibile. Creane una nella <a class="font-semibold underline" href="{{ route('monitoring.ai.manage') }}">gestione Centro AI</a>.</p> @endforelse
         @if($connections->isNotEmpty())
         <label class="monitoring-panel flex gap-3 cursor-pointer">
             <input type="checkbox" name="remember_agent" value="1" class="mt-1">

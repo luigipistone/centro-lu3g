@@ -1,7 +1,7 @@
 @php
     $monitoringOwner = $monitoringOwner ?? false;
     $monitoringDashboard = $monitoringDashboard ?? false;
-    $monitoringTitle = $monitoringTitle ?? 'Centro AI Monitoring';
+    $monitoringTitle = $monitoringTitle ?? 'Centro AI';
     $eventTheme = $monitoringOwner ? app(\App\Services\EventThemeService::class)->forUser(auth()->id()) : app(\App\Services\EventThemeService::class)->current();
     $manifestPath = public_path('build/manifest.json');
     $manifest = is_file($manifestPath) ? json_decode(file_get_contents($manifestPath), true) : [];
@@ -25,7 +25,7 @@
                 ['favorites.index','Preferiti','favorites.view','favorites','bookmark'],
                 ['tools.index','Strumenti','tools.view','tools','tool'],
                 ['absences.index','Assenze','absences.manage','absences','calendar'],
-                ['monitoring.ai.manage','AI Monitoring',null,null,'monitor'],
+                ['monitoring.ai.manage','Centro AI',null,null,'monitor'],
             ],
             'Aggiornamenti' => [
                 ['updates.social','Social','updates.view','social','monitor'],
@@ -128,7 +128,7 @@
                 @endforeach
                 </nav>
             @else
-                <div class="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-gray-400">Centro AI Monitoring</div>
+                <div class="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-gray-400">Centro AI</div>
                 <nav aria-label="Navigazione Monitoring" class="space-y-1">
                     <button type="button" data-kind="snapshot" aria-selected="true" class="nav-link nav-link-active">@include('layouts.monitoring-icon',['icon'=>'dashboard']) Ricerca</button>
                     <button type="button" data-kind="events" aria-selected="false" class="nav-link">@include('layouts.monitoring-icon',['icon'=>'file']) Eventi</button>
