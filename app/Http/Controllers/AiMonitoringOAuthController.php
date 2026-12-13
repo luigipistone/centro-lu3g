@@ -115,12 +115,18 @@ class AiMonitoringOAuthController extends Controller
         $connections = DB::table('ai_monitoring_connections')->where('owner_id', $owner)->whereNull('revoked_at')->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))->get(['id', 'name', 'scopes', 'policy', 'expires_at']);
         $connections = $connections->filter(fn ($c) => ! array_diff($scopes, json_decode($c->scopes, true)));
         if ($r->isMethod('GET')) {
+            // After Inertia login the consent page must be a top-level document.
+            if ($r->header('X-Inertia')) {
+                return response('', 409, AiMonitoringController::headers() + [
+                    'X-Inertia-Location' => route('monitoring.ai.oauth.authorize', $p),
+                ]);
+            }
             $nonce = bin2hex(random_bytes(16));
             return response()->view('ai-monitoring-consent', ['params' => $p, 'client' => $client, 'connections' => $connections, 'scopes' => $scopes, 'nonce' => $nonce])
                 ->withHeaders(AiMonitoringController::headers())->header('Content-Security-Policy', "default-src 'none'; script-src 'nonce-$nonce'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
         }
         if ($r->input('decision') === 'deny') {
-            return $this->callback($p, ['error' => 'access_denied']);
+            return $this->callback($r, $p, ['error' => 'access_denied']);
         }
         if ($r->input('decision') !== 'allow') {
             return $this->error('invalid_request');
@@ -148,16 +154,27 @@ class AiMonitoringOAuthController extends Controller
         $code = $this->access->issue($c, 'code', 5, $client->id, null, ['challenge' => $p['code_challenge'], 'redirect_uri' => $p['redirect_uri'], 'scopes' => $authorized, 'resource' => route('monitoring.ai.mcp'), 'deadline' => $deadline, 'remember_agent' => $remember]);
         $this->access->log($c, 'oauth', 'authorize', 200);
 
-        return $this->callback($p, ['code' => $code]);
+        return $this->callback($r, $p, ['code' => $code]);
     }
 
-    private function callback(array $params, array $result)
+    private function callback(Request $request, array $params, array $result)
     {
         if (isset($params['state'])) {
             $result['state'] = $params['state'];
         }
 
-        return redirect()->away($params['redirect_uri'].(str_contains($params['redirect_uri'], '?') ? '&' : '?').http_build_query($result, '', '&', PHP_QUERY_RFC3986))->withHeaders(AiMonitoringController::headers());
+        $target = $params['redirect_uri'].(str_contains($params['redirect_uri'], '?') ? '&' : '?').http_build_query($result, '', '&', PHP_QUERY_RFC3986);
+        // Chromium applies form-action to redirects too. End form submission on
+        // this origin, then navigate to the exact previously validated callback.
+        if ($request->header('Sec-Fetch-Mode') === 'navigate') {
+            $nonce = bin2hex(random_bytes(16));
+
+            return response()->view('ai-monitoring-return', compact('target', 'nonce'))
+                ->withHeaders(AiMonitoringController::headers())
+                ->header('Content-Security-Policy', "default-src 'none'; script-src 'nonce-$nonce'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'");
+        }
+
+        return redirect()->away($target)->withHeaders(AiMonitoringController::headers());
     }
 
     public function token(Request $r)

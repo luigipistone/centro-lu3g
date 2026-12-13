@@ -364,6 +364,31 @@ class AiMonitoringTest extends TestCase
         return $this->withToken($token)->postJson('/monitoring/ai/mcp', ['jsonrpc' => '2.0', 'id' => $id, 'method' => $method, 'params' => $params]);
     }
 
+    public function test_browser_consent_finishes_locally_before_external_navigation(): void
+    {
+        [$owner] = $this->fixture();
+        $connection = $this->create($owner);
+        $url = '/monitoring/ai/oauth/authorize';
+        $redirect = 'https://callback.invalid/return?demo=1';
+        $client = $this->postJson('/monitoring/ai/oauth/register', ['redirect_uris'=>[$redirect]])->assertCreated()->json('client_id');
+        $params = ['client_id'=>$client, 'redirect_uri'=>$redirect, 'response_type'=>'code',
+            'code_challenge'=>str_repeat('x', 43), 'code_challenge_method'=>'S256', 'state'=>'demo&state'];
+        $this->actingAs($owner)->get($url.'?'.http_build_query($params), ['X-Inertia'=>'true'])
+            ->assertStatus(409)->assertHeader('X-Inertia-Location', route('monitoring.ai.oauth.authorize', $params));
+        $page = $this->get($url.'?'.http_build_query($params))->assertOk();
+        $this->assertStringContainsString("form-action 'self'", $page->headers->get('Content-Security-Policy'));
+        $headers = ['Sec-Fetch-Mode'=>'navigate'];
+        foreach (['allow'=>'code=', 'deny'=>'error=access_denied'] as $decision=>$expected) {
+            $response = $this->post($url, $params + ['decision'=>$decision, 'connection_id'=>$connection], $headers)
+                ->assertOk()->assertHeaderMissing('Location')->assertHeader('Referrer-Policy','no-referrer')
+                ->assertSee($redirect.'&'.$expected)->assertSee('state=demo%26state')->assertSee('window.location.replace');
+            $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
+            $this->assertMatchesRegularExpression("/script-src 'nonce-[a-f0-9]{32}'/", $response->headers->get('Content-Security-Policy'));
+        }
+        $params['redirect_uri'] = 'https://unregistered.invalid/';
+        $this->post($url, $params + ['decision'=>'deny'], $headers)->assertStatus(400);
+    }
+
     public function test_oauth_pkce_scope_rotation_replay_and_revocation(): void
     {
         [$a,$b,$clients] = $this->fixture();
