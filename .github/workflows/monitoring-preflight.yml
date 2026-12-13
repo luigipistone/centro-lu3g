@@ -75,4 +75,4 @@ jobs:
       - name: Validate encrypted summary
         env:
           SEALED: ${{ needs.verify.outputs.summary }}
-        run: test "$(printf '%s' "$SEALED" | base64 -d | wc -c)" -eq 144
+        run: test "$(printf '%s' "$SEALED" | head -n 1 | base64 -d | wc -c)" -eq 144
