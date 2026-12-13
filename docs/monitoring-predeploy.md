@@ -313,3 +313,24 @@ in browser che espongono la relativa API; non c'è un server MCP pubblico.
 
 Produzione: `MONITORING_CAPTURE_ENABLED=true`,
 `MONITORING_CAPTURE_INTERVAL_MINUTES=5`. Nessuna nuova migrazione richiesta.
+
+## Acquisizione periodica — verifica locale del 13 dicembre 2026
+
+Confronto con ec620e52 su MariaDB 10.5 isolato. Il test
+`tests/Performance/MonitoringCaptureBenchmarkTest.php` usa un proprietario,
+20 clienti, 40 progetti, assegnatari, follower e dipendenze sintetiche.
+La preparazione del benchmark include la migrazione AI Monitoring già esistente.
+Un ciclo a dati invariati per dimensione e versione, con UUID casuali.
+I tempi sono indicativi e includono il comando. Il picco PHP include PHPUnit.
+
+| Task | Query prima → dopo | Durata ms prima → dopo | CPU ms prima → dopo | Picco MiB prima e dopo |
+|---:|---:|---:|---:|---:|
+| 250 | 72 → 66 | 99,44 → 68,27 | 45,13 → 25,64 | 50,5 |
+| 1.000 | 100 → 85 | 228,09 → 193,27 | 114,72 → 87,73 | 52,5 |
+| 5.000 | 280 → 205 | 1.154,86 → 884,65 | 467,68 → 229,81 | 54,5 |
+
+A 5.000 task con dieci modifiche, 296 → 221 query e 1.108,82 → 947,25 ms.
+Dieci eventi attesi, zero scritture operative. Il comando continua a leggere
+le righe autorizzate in pagine da 200 per rilevare anche variazioni nelle
+relazioni senza cambiamenti del timestamp del task. Riusa la query autorizzata
+per le dipendenze e fino a 256 impronte di valori brevi solo nel singolo ciclo.

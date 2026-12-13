@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\ApiConnection;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -11,7 +12,7 @@ class MonitoringCaptureBatch
 {
     public function __construct(private MonitoringRecords $records, private CommonApiAccess $access) {}
 
-    public function load(ApiConnection $connection, string $module, Collection $rows, string $user, string $role, array $modules): array
+    public function load(ApiConnection $connection, string $module, Collection $rows, string $user, string $role, array $modules, ?Builder $captureSource = null): array
     {
         $ids = $rows->pluck('id')->all();
         $data = array_fill_keys($ids, []);
@@ -24,11 +25,13 @@ class MonitoringCaptureBatch
             }
             if ($module === 'tasks') {
                 $totals = DB::table('task_dependencies')->whereIn('task_id', $ids)->groupBy('task_id')->selectRaw('task_id, COUNT(*) as total')->pluck('total', 'task_id');
-                $authorized = $this->records->query($connection, 'tasks')->select('id', 'status');
+                foreach ($ids as $id) $data[$id] += ['dependency_ids' => [], 'blocked_dependency' => false, 'dependency_total' => (int) ($totals[$id] ?? 0)];
+                if ($totals->isEmpty()) return $data;
+                $authorized = $captureSource ? clone $captureSource : $this->records->query($connection, 'tasks');
+                $authorized->select('id', 'status');
                 $visible = DB::table('task_dependencies as d')->joinSub($authorized, 'authorized', 'authorized.id', '=', 'd.depends_on_task_id')
                     ->whereIn('d.task_id', $ids)->orderBy('d.task_id')->orderBy('d.depends_on_task_id')
                     ->select('d.task_id', 'd.depends_on_task_id')->selectRaw('CASE WHEN authorized.status != ? THEN 1 ELSE 0 END AS unfinished', ['done'])->get();
-                foreach ($ids as $id) $data[$id] += ['dependency_ids' => [], 'blocked_dependency' => false, 'dependency_total' => (int) ($totals[$id] ?? 0)];
                 foreach ($visible as $dependency) {
                     $data[$dependency->task_id]['dependency_ids'][] = $dependency->depends_on_task_id;
                     if ((bool) $dependency->unfinished) $data[$dependency->task_id]['blocked_dependency'] = true;

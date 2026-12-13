@@ -62,6 +62,7 @@ class MonitoringCaptureBenchmarkTest extends TestCase
             '2026_11_12_140000_add_teamleader_sync.php',
             '2026_12_11_000100_create_monitoring_tables.php',
             '2026_12_11_000200_create_monitoring_email_tables.php',
+            '2026_12_11_000300_create_ai_monitoring_tables.php',
         ]);
         return ['--path' => $paths, '--realpath' => true, '--seed' => false];
     }

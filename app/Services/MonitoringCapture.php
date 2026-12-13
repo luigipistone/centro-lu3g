@@ -31,24 +31,38 @@ class MonitoringCapture
             }
             $modules = MonitoringAccess::allowedModules($c, $user);
             $role = MonitoringAccess::role($user);
+            $key = config('app.key');
+            $memo = [];
             foreach ($modules as $module) {
                 $old = DB::table('monitoring_records')->where('connection_id', $c->id)->where('module', $module);
-                $remaining = array_fill_keys((clone $old)->orderBy('entity_id')->pluck('entity_id')->all(), true);
-                $this->records->query($c, $module)->chunkById(200, function ($rows) use ($c, $module, $user, $role, $modules, $old, &$remaining, $initial, $started) {
+                $remaining = $initial ? [] : array_fill_keys((clone $old)->orderBy('entity_id')->pluck('entity_id')->all(), true);
+                $source = $this->records->query($c, $module);
+                // Keep the authorized query free of page boundaries for cross-page dependencies.
+                (clone $source)->chunkById(200, function ($rows) use ($c, $module, $user, $role, $modules, $old, &$remaining, $initial, $started, $source, $key, &$memo) {
                     if (microtime(true) - $started > 45) throw new \RuntimeException('capture_budget_exceeded');
-                    $loaded = $this->batch->load($c, $module, $rows, $user, $role, $modules);
-                    $previousRows = (clone $old)->whereIn('entity_id', $rows->pluck('id')->all())->pluck('payload', 'entity_id');
+                    $loaded = $this->batch->load($c, $module, $rows, $user, $role, $modules, $source);
+                    $previousRows = !$remaining ? [] : (clone $old)->whereIn('entity_id', $rows->pluck('id')->all())->pluck('payload', 'entity_id');
                     $records = [];
                     $events = [];
                     foreach ($rows as $row) {
                         if (microtime(true) - $started > 45) throw new \RuntimeException('capture_budget_exceeded');
-                        $data = array_map(fn ($value) => hash_hmac('sha256', json_encode($value, JSON_THROW_ON_ERROR), config('app.key')), $this->records->serialize($c, $module, $row, $user, $loaded[$row->id]));
+                        unset($remaining[$row->id]);
+                        $values = $this->records->serialize($c, $module, $row, $user, $loaded[$row->id]);
+                        $data = [];
+                        foreach ($values as $field => $value) {
+                            $json = json_encode($value, JSON_THROW_ON_ERROR);
+                            // Bound reuse of common values to this capture and key.
+                            $hash = $memo[$json] ?? hash_hmac('sha256', $json, $key);
+                            if (strlen($json) <= 64 && count($memo) < 256) $memo[$json] = $hash;
+                            $data[$field] = $hash;
+                        }
                         $payload = json_encode($data, JSON_THROW_ON_ERROR);
+                        // Fall back to field comparison if the database reformats JSON.
+                        if (($previousRows[$row->id] ?? null) === $payload) continue;
                         $previous = isset($previousRows[$row->id]) ? json_decode($previousRows[$row->id], true) : null;
                         $changes = $previous ? array_keys(array_filter($data, fn ($v, $k) => $v !== ($previous[$k] ?? null), ARRAY_FILTER_USE_BOTH)) : [];
                         if (!$initial && (!$previous || $changes)) $events[] = $this->event($c, $module, $row->id, $previous ? 'updated' : 'created', $changes);
                         if (!$previous || $changes) $records[] = ['connection_id' => $c->id, 'module' => $module, 'entity_id' => $row->id, 'payload' => $payload];
-                        unset($remaining[$row->id]);
                     }
                     if ($events) DB::table('monitoring_events')->insert($events);
                     if ($records) DB::table('monitoring_records')->upsert($records, ['connection_id', 'module', 'entity_id'], ['payload']);

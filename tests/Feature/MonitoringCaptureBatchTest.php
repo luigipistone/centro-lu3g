@@ -91,6 +91,21 @@ class MonitoringCaptureBatchTest extends TestCase
         $count = DB::table('monitoring_events')->count();
         $this->artisan('monitoring:capture')->assertSuccessful();
         $this->assertDatabaseCount('monitoring_events', $count);
+        // A blocker on the first page must still affect the last page, even
+        // when only the relationship changes and neither task is touched.
+        $ids = [];
+        for ($i = 0; $i < 201; $i++) $ids[] = $create($project, $client);
+        sort($ids, SORT_STRING);
+        $this->artisan('monitoring:capture')->assertSuccessful();
+        $cursor = DB::table('monitoring_events')->max('id');
+        DB::table('task_dependencies')->insert(['id' => (string) Str::uuid(), 'task_id' => $ids[200], 'depends_on_task_id' => $ids[0]]);
+        $this->artisan('monitoring:capture')->assertSuccessful();
+        $updates = DB::table('monitoring_events')->where('id', '>', $cursor)->where('module', 'tasks')->get();
+        $this->assertCount(1, $updates);
+        $this->assertSame($ids[200], $updates->first()->entity_id);
+        $this->assertContains('blocked', json_decode($updates->first()->changed_fields, true));
+        $this->assertSame(hash_hmac('sha256', 'true', config('app.key')), $hashes()['tasks:'.$ids[200]]['blocked']);
+
         // Non-superadmin relation visibility must still match the original.
         DB::table('user_roles')->where('user_id', $user->id)->update(['role' => 'editor']);
         DB::table('role_permissions')->where('role', 'editor')->whereIn('permission', ['clients.view', 'projects.view', 'tasks.view', 'calendar.view', 'inventory.view'])->update(['allowed' => true]);
