@@ -92,6 +92,16 @@
         .monitoring-footer{font-size:.75rem;text-align:center;color:hsl(var(--muted-foreground,220 10% 46%));padding:16px}
         .monitoring-nav-toggle{display:none;margin-left:auto}.monitoring-header-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.monitoring-code{overflow-wrap:anywhere;font-family:ui-monospace,monospace;font-size:.8125rem}
         @media(max-width:1023px){.monitoring-shell{display:block}.monitoring-sidebar{position:relative;height:auto;display:block;border-right:0;border-bottom:1px solid hsl(var(--border-soft,220 18% 88%))}.monitoring-sidebar nav{display:flex;gap:6px;flex-wrap:wrap}.monitoring-sidebar .monitoring-owner-nav{display:none}.monitoring-sidebar .monitoring-owner-nav[data-open=true]{display:block}.monitoring-nav-toggle{display:inline-flex}.monitoring-sidebar:has(.monitoring-owner-nav[data-open=true]) .monitoring-side-footer{display:block}.monitoring-sidebar .nav-link{width:auto}.monitoring-sidebar .monitoring-side-footer{display:none}.monitoring-header{padding:20px}.monitoring-content{padding:18px}.monitoring-card{padding:18px}}
+        .agent-form{gap:22px;grid-template-columns:minmax(0,1fr)}
+        .agent-form .monitoring-grid>*{min-width:0}
+        .agent-form .form-control{font-weight:400}
+        .agent-form input[type=checkbox]{border-radius:5px;color:hsl(var(--primary-app))}
+        .agent-modules{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr));gap:6px}
+        .agent-options{max-height:13rem;overflow:auto;border:1px solid hsl(var(--border-soft,220 18% 88%));border-radius:var(--radius-sm);padding:4px}
+        .agent-form :is(.agent-options,.agent-modules) label{padding:9px 10px;overflow-wrap:anywhere;cursor:pointer;border-radius:10px;min-height:42px}
+        .agent-form :is(.agent-options,.agent-modules) label:is(:hover,:focus-within,:has(:checked)){background:hsl(var(--primary-app)/.09)}
+        .monitoring-disclosure summary{overflow-wrap:anywhere}
+        @media(max-width:600px){.monitoring-disclosure .btn{white-space:normal;height:auto;min-height:40px}}
     </style>
     @if(isset($nonce))
     <script nonce="{{ $nonce }}">

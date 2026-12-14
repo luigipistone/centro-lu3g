@@ -1,7 +1,7 @@
 @extends('layouts.monitoring', ['monitoringOwner' => true, 'monitoringTitle' => 'Centro AI'])
 @section('subtitle', 'Gestisci in sicurezza le connessioni dei tuoi agenti AI.')
 @section('header-actions')
-<a href="#access-logs" class="btn btn-outline">Registro accessi</a><span class="monitoring-pill">Sola lettura</span><a href="#create-agent" class="btn btn-primary">+ Nuova connessione</a>
+<a href="#access-logs" class="btn btn-outline">Registro accessi</a><span class="monitoring-pill">Sola lettura</span><a href="#create-agent" data-open-agent class="btn btn-primary">+ Nuova connessione</a>
 @endsection
 @section('content')
 @php
@@ -27,8 +27,8 @@
     $policy=$row?json_decode($row->policy,true):[]; $selected=$row?json_decode($row->scopes,true):[];
     $status=$row?($row->revoked_at?'Revocata':($row->expires_at !== null && \Carbon\Carbon::parse($row->expires_at)->lte(now())?'Scaduta':'Attiva')):null;
 @endphp
-<details class="surface monitoring-card monitoring-disclosure" @if(!$row) id="create-agent" open @endif>
-    <summary class="flex items-center gap-3"><span class="font-bold text-gray-950">{{ $row ? $row->name : 'Crea connessione' }}</span>@if($row)<span class="monitoring-pill">{{ $status }}</span><span class="text-sm monitoring-muted">{{ $row->expires_at ? substr($row->expires_at, 0, 10) : 'Fino a revoca' }}</span>@endif</summary>
+<details class="surface monitoring-card monitoring-disclosure" @if(!$row) id="create-agent" @if(!$active || $errors->any()) open @endif @endif>
+    <summary class="flex flex-wrap items-center gap-3"><span class="font-bold text-gray-950">{{ $row ? $row->name : 'Crea connessione' }}</span>@if($row)<span class="monitoring-pill">{{ $status }}</span><span class="text-sm monitoring-muted">{{ $row->expires_at ? substr($row->expires_at, 0, 10) : 'Fino a revoca' }}</span>@endif</summary>
     @if($row)
     <div class="monitoring-grid mt-4 mb-4 text-sm">
         <div><div class="monitoring-muted text-xs">Proprietario</div><strong>{{ $owner }}</strong></div>
@@ -43,9 +43,10 @@
     @endif
     @endif
     @if(!$row || !$row->revoked_at)
-    <form method="post" action="{{ $row?route('monitoring.ai.update',$row->id):route('monitoring.ai.create') }}" class="monitoring-stack mt-4">@csrf
+    <form method="post" action="{{ $row?route('monitoring.ai.update',$row->id):route('monitoring.ai.create') }}" class="monitoring-stack mt-4 agent-form">@csrf
         <div class="monitoring-grid">
             <label class="monitoring-label">Nome agente<input class="form-control" name="name" required maxlength="120" value="{{ $row->name ?? '' }}"></label>
+            @if(config('monitoring.ai.allow_no_expiration') || ($row && $row->expires_at === null))
             <fieldset class="monitoring-panel" data-monitoring-expiration>
                 <legend class="text-sm font-semibold">Scadenza connessione</legend>
                 @php $withoutExpiry = $row !== null && $row->expires_at === null; @endphp
@@ -57,14 +58,54 @@
                 @endif
                 <label class="monitoring-label mt-2">Data di scadenza<input class="form-control" type="date" name="expires_at" min="{{ now()->toDateString() }}" max="{{ now()->addYear()->toDateString() }}" value="{{ $row ? substr($row->expires_at ?? '', 0, 10) : now()->addMonth()->toDateString() }}"></label>
             </fieldset>
+            @else
+                <input type="hidden" name="expiration_mode" value="dated">
+                <label class="monitoring-label ">Data di scadenza<input class="form-control" type="date" required name="expires_at" min="{{ now()->toDateString() }}" max="{{ now()->addYear()->toDateString() }}" value="{{ $row ? substr($row->expires_at ?? '', 0, 10) : now()->addMonth()->toDateString() }}"></label>
+            @endif
         </div>
         <fieldset class="monitoring-panel"><legend class="font-semibold text-sm px-2">Moduli di lettura</legend>
             <p class="monitoring-muted text-sm">L’agente può leggere solo i dati che puoi vedere e che selezioni qui.</p>
-            <button type="button" class="btn btn-outline my-2" data-select-modules>Seleziona tutti i moduli visibili</button><div class="monitoring-grid">@foreach($modules as $module)<label class="monitoring-check"><input type="checkbox" name="modules[]" value="{{ $module }}" @checked(in_array("monitoring:$module:read",$selected))> {{ $moduleLabels[$module]??$module }}</label>@endforeach</div></fieldset>
-        <fieldset class="monitoring-panel"><legend class="font-semibold text-sm px-2">Ambiti espliciti</legend><p class="monitoring-muted mb-3 text-xs">Nessun cliente o progetto è concesso se non selezionato.</p>
+            <div class="monitoring-row my-3">
+                <button type="button" class="btn btn-outline" data-select-modules>Seleziona tutti i moduli visibili</button>
+                <span class="monitoring-muted text-sm" aria-live="polite" data-module-count></span>
+            </div>
+            <div class="agent-modules">
+                @foreach($modules as $module)
+                    <label class="monitoring-check">
+                        <input type="checkbox" name="modules[]" value="{{ $module }}" @checked(in_array("monitoring:$module:read",$selected))>
+                        {{ $moduleLabels[$module]??$module }}
+                    </label>
+                @endforeach
+            </div>
+        </fieldset>
+        <fieldset class="monitoring-panel">
+            <legend class="font-semibold text-sm px-2">Clienti e progetti</legend>
+            <p class="monitoring-muted mb-3 text-sm">Se lasci vuoto un elenco, l’agente non avrà accesso alle voci di quell’elenco.</p>
             <div class="monitoring-grid">
-                <div><label class="monitoring-check mb-2"><input type="checkbox" name="clients_all" value="1" @checked($policy['clients']['all']??false)> Tutti i clienti consentiti</label><label class="monitoring-label">Clienti<select class="form-control min-h-32" multiple name="clients[]">@foreach($clients as $client)<option value="{{ $client->id }}" @selected(in_array($client->id,$policy['clients']['ids']??[]))>{{ $client->name }}</option>@endforeach</select></label></div>
-                <div><label class="monitoring-check mb-2"><input type="checkbox" name="projects_all" value="1" @checked($policy['projects']['all']??false)> Tutti i progetti consentiti</label><label class="monitoring-label">Progetti<select class="form-control min-h-32" multiple name="projects[]">@foreach($projects as $project)<option value="{{ $project->id }}" @selected(in_array($project->id,$policy['projects']['ids']??[]))>{{ $project->name }}</option>@endforeach</select></label></div>
+                @foreach(['clients' => $clients, 'projects' => $projects] as $key => $items)
+                    <div data-scope>
+                        <label class="monitoring-check mb-2">
+                            <input type="checkbox" name="{{ $key }}_all" value="1" @checked($policy[$key]['all']??false)>
+                            {{ $key === 'clients' ? 'Tutti i clienti consentiti' : 'Tutti i progetti consentiti' }}
+                        </label>
+                        <div data-options>
+                            <label class="monitoring-label" hidden>
+                                {{ $key === 'clients' ? 'Clienti' : 'Progetti' }}
+                                <input type="search" class="form-control" placeholder="{{ $key === 'clients' ? 'Cerca cliente…' : 'Cerca progetto…' }}" autocomplete="off">
+                            </label>
+                            <div class="agent-options mt-2">
+                                @foreach($items as $item)
+                                    <label class="monitoring-check">
+                                        <input type="checkbox" name="{{ $key }}[]" value="{{ $item->id }}" @checked(in_array($item->id,$policy[$key]['ids']??[]))>
+                                        {{ $item->name }}
+                                    </label>
+                                @endforeach
+                                <p class="monitoring-muted p-2 text-sm" @if(count($items)) hidden @endif>Nessun risultato</p>
+                            </div>
+                            <div class="monitoring-muted mt-2 text-xs" aria-live="polite" data-count></div>
+                        </div>
+                    </div>
+                @endforeach
             </div>
             @if($superadmin)<label class="monitoring-check mt-4"><input type="checkbox" name="team_all" value="1" @checked($policy['users']['all']??false)> Metadati team autorizzati (altrimenti solo personali)</label>@endif
         </fieldset>
@@ -94,10 +135,39 @@
             button.textContent = 'URL copiato';
         } catch { button.textContent = 'Copia manualmente l’URL'; }
     });
+    const create = document.getElementById('create-agent');
+    const openCreate = () => { create.open = true; };
+    document.querySelector('[data-open-agent]').addEventListener('click', openCreate);
+    if (location.hash === '#create-agent') openCreate();
+
+    document.querySelectorAll('[data-scope]').forEach(scope => {
+        const all = scope.querySelector('input');
+        const options = scope.querySelector('[data-options]');
+        const search = options.querySelector('input[type=search]');
+        const labels = Array.from(options.querySelectorAll('.agent-options label'));
+        const count = options.querySelector('[data-count]');
+        const update = () => {
+            options.hidden = all.checked;
+            count.textContent = options.querySelectorAll('input:checked').length + ' selezionati su ' + labels.length;
+        };
+        search.closest('label').hidden = false;
+        search.addEventListener('keydown', event => {
+            if (event.key === 'Enter') event.preventDefault();
+        });
+        search.addEventListener('input', () => {
+            const query = search.value.trim().toLocaleLowerCase();
+            labels.forEach(label => label.hidden = !label.textContent.toLocaleLowerCase().includes(query));
+            options.querySelector('p').hidden = labels.some(label => !label.hidden);
+        });
+        scope.addEventListener('change', update);
+        update();
+    });
     document.querySelectorAll('[data-select-modules]').forEach(button => {
         const boxes = Array.from(button.closest('fieldset').querySelectorAll('input[name="modules[]"]'));
         const allSelected = () => boxes.every(box => box.checked);
         const update = () => {
+            button.closest('fieldset').querySelector('[data-module-count]').textContent =
+                boxes.filter(box => box.checked).length + ' di ' + boxes.length + ' moduli selezionati';
             button.textContent = allSelected() ? 'Deseleziona tutti' : 'Seleziona tutti i moduli visibili';
         };
         button.addEventListener('click', () => {
