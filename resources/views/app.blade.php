@@ -28,5 +28,6 @@
     </head>
     <body class="font-sans antialiased">
         @inertia
+        @include('partials.theme-favicon')
     </body>
 </html>

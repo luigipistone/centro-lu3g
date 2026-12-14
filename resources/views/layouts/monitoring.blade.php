@@ -169,5 +169,6 @@
     });
 </script>
 @endif
+@include('partials.theme-favicon')
 @yield('scripts')
 </body></html>
