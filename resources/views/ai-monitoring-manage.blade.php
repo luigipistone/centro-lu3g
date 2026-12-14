@@ -1,7 +1,7 @@
 @extends('layouts.monitoring', ['monitoringOwner' => true, 'monitoringTitle' => 'Centro AI'])
 @section('subtitle', 'Gestisci in sicurezza le connessioni dei tuoi agenti AI.')
 @section('header-actions')
-<a href="#access-logs" class="btn btn-outline">Registro accessi</a><span class="monitoring-pill">Sola lettura</span><a href="#create-agent" data-open-agent class="btn btn-primary">+ Nuova connessione</a>
+<a href="#create-agent" data-open-agent class="btn btn-primary">+ Nuova connessione</a>
 @endsection
 @section('content')
 @php
