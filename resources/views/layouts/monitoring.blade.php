@@ -102,6 +102,12 @@
         .agent-form :is(.agent-options,.agent-modules) label:is(:hover,:focus-within,:has(:checked)){background:hsl(var(--primary-app)/.09)}
         .monitoring-disclosure summary{overflow-wrap:anywhere}
         @media(max-width:600px){.monitoring-disclosure .btn{white-space:normal;height:auto;min-height:40px}}
+        .monitoring-date{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:.25rem;font-weight:400}
+        .monitoring-date>div{flex:1;min-width:0}
+        .monitoring-date button.form-control{display:flex;margin:0}
+        .monitoring-date [role=alert]{width:100%}
+        .monitoring-label{min-width:0}
+        .monitoring-label>.form-control,.monitoring-date button.form-control{height:38px;min-width:0;max-width:100%;font-weight:400}
     </style>
     @if(isset($nonce))
     <script nonce="{{ $nonce }}">
@@ -171,4 +177,7 @@
 @endif
 @include('partials.theme-favicon')
 @yield('scripts')
+@if(isset($nonce, $manifest['resources/js/monitoringDates.js']['file']) && ($monitoringDashboard || ($monitoringDates ?? false)))
+<script type="module" nonce="{{ $nonce }}" src="{{ asset('build/'.$manifest['resources/js/monitoringDates.js']['file']) }}"></script>
+@endif
 </body></html>

@@ -1,4 +1,4 @@
-@extends('layouts.monitoring', ['monitoringOwner' => true, 'monitoringTitle' => 'Centro AI'])
+@extends('layouts.monitoring', ['monitoringDates' => true, 'monitoringOwner' => true, 'monitoringTitle' => 'Centro AI'])
 @section('subtitle', 'Gestisci in sicurezza le connessioni dei tuoi agenti AI.')
 @section('header-actions')
 <a href="#create-agent" data-open-agent class="btn btn-primary">+ Nuova connessione</a>
@@ -28,12 +28,12 @@
     $status=$row?($row->revoked_at?'Revocata':($row->expires_at !== null && \Carbon\Carbon::parse($row->expires_at)->lte(now())?'Scaduta':'Attiva')):null;
 @endphp
 <details class="surface monitoring-card monitoring-disclosure" @if(!$row) id="create-agent" @if(!$active || $errors->any()) open @endif @endif>
-    <summary class="flex flex-wrap items-center gap-3"><span class="font-bold text-gray-950">{{ $row ? $row->name : 'Crea connessione' }}</span>@if($row)<span class="monitoring-pill">{{ $status }}</span><span class="text-sm monitoring-muted">{{ $row->expires_at ? substr($row->expires_at, 0, 10) : 'Fino a revoca' }}</span>@endif</summary>
+    <summary class="flex flex-wrap items-center gap-3"><span class="font-bold text-gray-950">{{ $row ? $row->name : 'Crea connessione' }}</span>@if($row)<span class="monitoring-pill">{{ $status }}</span><span class="text-sm monitoring-muted">{{ $row->expires_at ? \Carbon\Carbon::parse($row->expires_at)->locale('it')->isoFormat('DD MMM YYYY') : 'Fino a revoca' }}</span>@endif</summary>
     @if($row)
     <div class="monitoring-grid mt-4 mb-4 text-sm">
         <div><div class="monitoring-muted text-xs">Proprietario</div><strong>{{ $owner }}</strong></div>
-        <div><div class="monitoring-muted text-xs">Ultimo accesso</div><strong>{{ $row->last_access_at ?? 'Mai' }}</strong></div>
-        <div><div class="monitoring-muted text-xs">Scadenza</div><strong>{{ $row->expires_at ?? 'Fino a revoca' }}</strong></div>
+        <div><div class="monitoring-muted text-xs">Ultimo accesso</div><strong>{{ $row->last_access_at ? \Carbon\Carbon::parse($row->last_access_at)->locale('it')->isoFormat('DD MMM YYYY, HH:mm') : 'Mai' }}</strong></div>
+        <div><div class="monitoring-muted text-xs">Scadenza</div><strong>{{ $row->expires_at ? \Carbon\Carbon::parse($row->expires_at)->locale('it')->isoFormat('DD MMM YYYY, HH:mm') : 'Fino a revoca' }}</strong></div>
     </div>
     <div class="monitoring-panel mb-4 text-sm"><div class="monitoring-muted mb-2 text-xs font-semibold">Moduli autorizzati</div><div class="flex flex-wrap gap-2">@foreach($selected as $scope)@php $key=explode(':',$scope)[1]??''; @endphp @if(isset($moduleLabels[$key]))<span class="monitoring-pill">{{ $moduleLabels[$key] }}</span>@endif @endforeach</div><p class="mt-3 monitoring-muted">Clienti: {{ ($policy['clients']['all']??false) ? 'Tutti autorizzati' : count($policy['clients']['ids']??[]) }} · Progetti: {{ ($policy['projects']['all']??false) ? 'Tutti autorizzati' : count($policy['projects']['ids']??[]) }}</p></div>
     @if($row->portal_enabled && !$row->revoked_at)
@@ -60,7 +60,7 @@
             </fieldset>
             @else
                 <input type="hidden" name="expiration_mode" value="dated">
-                <label class="monitoring-label ">Data di scadenza<input class="form-control" type="date" required name="expires_at" min="{{ now()->toDateString() }}" max="{{ now()->addYear()->toDateString() }}" value="{{ $row ? substr($row->expires_at ?? '', 0, 10) : now()->addMonth()->toDateString() }}"></label>
+                <label class="monitoring-label">Data di scadenza<input class="form-control" type="date" required name="expires_at" min="{{ now()->toDateString() }}" max="{{ now()->addYear()->toDateString() }}" value="{{ $row ? substr($row->expires_at ?? '', 0, 10) : now()->addMonth()->toDateString() }}"></label>
             @endif
         </div>
         <fieldset class="monitoring-panel"><legend class="font-semibold text-sm px-2">Moduli di lettura</legend>
