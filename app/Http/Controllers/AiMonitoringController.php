@@ -47,6 +47,18 @@ class AiMonitoringController extends Controller
     public function manage(Request $r)
     {
         $owner = $this->owner($r);
+        $before = $r->validate(['logs_before' => 'sometimes|integer|min:1'])['logs_before'] ?? null;
+        $logs = DB::table('ai_monitoring_access_logs as l')
+            ->join('ai_monitoring_connections as c', 'c.id', '=', 'l.connection_id')
+            ->where('c.owner_id', $owner)
+            ->when($before, fn ($query) => $query->where('l.id', '<', $before))
+            ->orderByDesc('l.id')
+            ->simplePaginate($before ? 10 : 5, ['l.id', 'c.name as agent', 'l.created_at', 'l.channel', 'l.operation', 'l.status'], 'page', 1);
+        $nextLog = $logs->hasMorePages() ? (string) $logs->last()->id : null;
+        if ($before) {
+            return response()->json(['logs' => $logs->items(), 'next' => $nextLog], 200, self::headers());
+        }
+
         $base = $this->access->ownerContext($owner);
         $modules = MonitoringAccess::allowedModules($base, $owner);
         $records = app(MonitoringRecords::class);
@@ -55,9 +67,8 @@ class AiMonitoringController extends Controller
         $connections = DB::table('ai_monitoring_connections')->where('owner_id', $owner)->orderByDesc('created_at')
             ->select(['id', 'name', 'scopes', 'policy', 'expires_at', 'revoked_at', 'last_access_at'])
             ->selectRaw("CASE WHEN password_hash = '' THEN 0 ELSE 1 END AS portal_enabled")->get();
-        $logs = DB::table('ai_monitoring_access_logs')->whereIn('connection_id', $connections->pluck('id'))->orderByDesc('id')->limit(100)->get();
 
-        return $this->page('ai-monitoring-manage', compact('connections', 'modules', 'clients', 'projects', 'logs') + ['owner' => $r->user()->name, 'superadmin' => MonitoringAccess::role($owner) === 'superadmin']);
+        return $this->page('ai-monitoring-manage', compact('connections', 'modules', 'clients', 'projects', 'logs', 'nextLog') + ['owner' => $r->user()->name, 'superadmin' => MonitoringAccess::role($owner) === 'superadmin']);
     }
 
     public function save(Request $r, ?string $connection = null)

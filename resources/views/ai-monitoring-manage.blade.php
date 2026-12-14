@@ -123,11 +123,51 @@
     @endif
 </details>
 @endforeach
-<section id="access-logs" class="surface monitoring-card"><div class="monitoring-row mb-4"><h2 class="text-lg font-bold text-gray-950">Registro accessi</h2><span class="monitoring-muted text-xs">Ultimi 100</span></div><div class="monitoring-table-wrap"><table class="monitoring-table"><thead><tr><th>Agente</th><th>Data</th><th>Canale</th><th>Operazione</th><th>Esito</th></tr></thead><tbody>@forelse($logs as $log)<tr><td>{{ $connections->firstWhere('id',$log->connection_id)?->name }}</td><td>{{ $log->created_at }}</td><td>{{ $log->channel }}</td><td>{{ $log->operation }}</td><td><span class="monitoring-pill">{{ $log->status }}</span></td></tr>@empty<tr><td colspan="5" class="monitoring-muted">Nessun accesso registrato.</td></tr>@endforelse</tbody></table></div></section>
+<section id="access-logs" class="surface monitoring-card"><div class="monitoring-row mb-4"><h2 class="text-lg font-bold text-gray-950">Registro accessi</h2></div><div class="monitoring-table-wrap"><table class="monitoring-table"><thead><tr><th>Agente</th><th>Data</th><th>Canale</th><th>Operazione</th><th>Esito</th></tr></thead><tbody>@forelse($logs as $log)<tr><td>{{ $log->agent }}</td><td>{{ $log->created_at }}</td><td>{{ $log->channel }}</td><td>{{ $log->operation }}</td><td><span class="monitoring-pill">{{ $log->status }}</span></td></tr>@empty<tr><td colspan="5" class="monitoring-muted">Nessun accesso registrato.</td></tr>@endforelse</tbody></table></div>
+    @if($nextLog)
+        <div class="mt-4 text-center">
+            <button type="button" class="btn btn-outline" data-more-logs="{{ $nextLog }}">Carica di più</button>
+            <p class="monitoring-muted text-sm" role="status" id="log-status"></p>
+        </div>
+    @endif
+</section>
 @endsection
 
 @section('scripts')
 <script nonce="{{ $nonce }}">
+    document.querySelector('[data-more-logs]')?.addEventListener('click', async event => {
+        const button = event.currentTarget;
+        const status = document.getElementById('log-status');
+        button.disabled = true;
+        status.textContent = 'Caricamento…';
+        try {
+            const response = await fetch('?logs_before=' + encodeURIComponent(button.dataset.moreLogs), {
+                headers: { Accept: 'application/json' }
+            });
+            if (!response.ok) throw new Error();
+            const { logs, next } = await response.json();
+            const rows = document.createDocumentFragment();
+            for (const log of logs) {
+                const row = document.createElement('tr');
+                for (const value of [log.agent, log.created_at, log.channel, log.operation]) {
+                    row.insertCell().textContent = value;
+                }
+                const badge = document.createElement('span');
+                badge.className = 'monitoring-pill';
+                badge.textContent = log.status;
+                row.insertCell().append(badge);
+                rows.append(row);
+            }
+            document.querySelector('#access-logs tbody').append(rows);
+            button.hidden = !next;
+            button.dataset.moreLogs = next || '';
+            status.textContent = next ? '' : 'Fine del registro';
+        } catch {
+            status.textContent = 'Caricamento non riuscito. Riprova.';
+        } finally {
+            button.disabled = false;
+        }
+    });
     document.getElementById('copy-mcp').addEventListener('click', async event => {
         const button = event.currentTarget;
         try {

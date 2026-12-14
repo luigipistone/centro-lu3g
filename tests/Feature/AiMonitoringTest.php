@@ -204,6 +204,30 @@ class AiMonitoringTest extends TestCase
         $this->getJson("$base/items/ongoing/$ongoing")->assertNotFound();
     }
 
+    public function test_access_log_pages_are_private_and_stable(): void
+    {
+        [$a, $b] = $this->fixture();
+        $mine = $this->create($a);
+        $other = $this->create($b);
+        $add = fn ($id, $i) => DB::table('ai_monitoring_access_logs')->insert([
+            'connection_id' => $id, 'channel' => 'mcp', 'operation' => 'entry-'.$i,
+            'status' => 200, 'created_at' => now(),
+        ]);
+        foreach (range(1, 26) as $i) $add($mine, $i);
+        $page = $this->actingAs($a)->get('/monitoring/ai')->assertOk()->assertSee('Carica di più');
+        $this->assertSame(range(26, 22), $page->viewData('logs')->pluck('operation')->map(fn ($v) => (int) substr($v, 6))->all());
+        $next = $page->viewData('nextLog');
+        $add($mine, 27);
+        foreach ([range(21, 12), range(11, 2), [1]] as $batch) {
+            $result = $this->getJson('/monitoring/ai?logs_before='.$next)->assertOk()->json();
+            $this->assertSame(array_map(fn ($i) => 'entry-'.$i, $batch), array_column($result['logs'], 'operation'));
+            $next = $result['next'];
+        }
+        $this->assertNull($next);
+        $this->actingAs($b)->get('/monitoring/ai')->assertDontSee('Carica di più');
+        $this->getJson('/monitoring/ai?logs_before='.$page->viewData('nextLog'))->assertJsonCount(0, 'logs');
+    }
+
     public function test_owner_management_browser_isolation_and_shared_capture(): void
     {
         [$a,$b,$clients,$projects] = $this->fixture();
