@@ -66,7 +66,7 @@ async function upload(list) {
             <Link :href="route('tools.index')" class="text-sm text-gray-500">← Strumenti</Link>
             <h2 class="mt-1 text-xl font-semibold text-gray-900">AI LU3G</h2>
         </template>
-        <div class="mx-auto grid max-w-[1400px] gap-6 px-4 py-8 sm:px-6 lg:px-8" :class="{ 'xl:grid-cols-[1fr_350px]': people }">
+        <div class="mx-auto grid max-w-[1400px] gap-6 px-4 py-8 sm:px-6 lg:px-8">
             <section class="min-w-0 space-y-5">
                 <div class="surface p-6" @dragover.prevent @drop.prevent="upload($event.dataTransfer.files)">
                     <div class="flex flex-wrap items-center justify-between gap-4">
@@ -75,7 +75,29 @@ async function upload(list) {
                             <p class="mt-1 text-sm text-gray-500">Google Drive · Work → AI LU3G</p>
                         </div>
                         <input ref="picker" hidden multiple type="file" @change="upload($event.target.files)" />
-                        <button class="btn btn-primary inline-flex items-center gap-2 px-4 py-3" :disabled="!!progress || !configured" @click="picker.click()"><Upload :size="17" /> Carica file</button>
+                        <div class="flex items-center gap-2">
+                            <button class="btn btn-primary inline-flex items-center gap-2 px-4 py-3" :disabled="!!progress || !configured" @click="picker.click()"><Upload :size="17" /> Carica file</button>
+                            <button v-if="people" type="button" class="btn btn-secondary access-trigger inline-flex h-11 w-11 items-center justify-center"
+                                popovertarget="training-access" aria-label="Gestisci accessi" title="Gestisci accessi">
+                                <Users :size="19" aria-hidden="true" />
+                            </button>
+                            <div v-if="people" id="training-access" popover="auto" role="region" aria-label="Accessi"
+                                class="surface access-panel p-5 shadow-xl">
+                                <h3 class="flex items-center gap-2 font-semibold text-gray-900"><Users :size="18" /> Accessi</h3>
+                                <p class="my-3 text-sm text-gray-500">Luigi e Vincenzo gestiscono gli accessi. Chi abiliti può caricare e scaricare i materiali. I permessi su Drive restano invariati.</p>
+                                <p v-if="accessError" role="alert" class="text-sm text-red-600">{{ accessError }}</p>
+                                <div v-for="person in people" :key="person.id" class="flex items-center justify-between gap-2 border-t border-gray-200 py-3">
+                                    <span class="min-w-0 text-sm font-medium text-gray-900">{{ person.name }}
+                                        <span class="block break-all text-xs text-gray-500">{{ person.email }}</span>
+                                        <span v-if="!person.eligible" class="text-xs text-gray-500">Sezione Strumenti non abilitata</span>
+                                    </span>
+                                    <button role="switch" :aria-checked="person.enabled" :aria-label="'Accesso per ' + person.name" :disabled="!!pending || (!person.eligible && !person.enabled)" @click="toggle(person)"
+                                        class="flex h-6 w-11 shrink-0 items-center rounded-full p-1 transition disabled:opacity-50" :class="person.enabled ? 'bg-[hsl(var(--primary-app))]' : 'bg-gray-300'">
+                                        <span class="h-4 w-4 rounded-full bg-white shadow transition-transform" :class="{ 'translate-x-5': person.enabled }"></span>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                     <p class="mt-5 rounded-xl border border-dashed border-gray-300 p-5 text-center text-sm text-gray-500">
                         {{ configured ? 'Trascina qui PDF, documenti, slide, fogli di calcolo o immagini. Massimo 20 MB per file.' : 'Drive non configurato. Caricamento non disponibile.' }}
@@ -102,21 +124,30 @@ async function upload(list) {
                     </div>
                 </div>
             </section>
-            <aside v-if="people" class="surface min-w-0 self-start p-6">
-                <h3 class="flex items-center gap-2 font-semibold text-gray-900"><Users :size="18" /> Accessi</h3>
-                <p class="my-3 text-sm text-gray-500">Luigi e Vincenzo gestiscono gli accessi. Chi abiliti può caricare e scaricare i materiali. I permessi su Drive restano invariati.</p>
-                <p v-if="accessError" role="alert" class="text-sm text-red-600">{{ accessError }}</p>
-                <div v-for="person in people" :key="person.id" class="flex items-center justify-between gap-2 border-t border-gray-200 py-3">
-                    <span class="min-w-0 text-sm font-medium text-gray-900">{{ person.name }}
-                        <span class="block break-all text-xs text-gray-500">{{ person.email }}</span>
-                        <span v-if="!person.eligible" class="text-xs text-gray-500">Sezione Strumenti non abilitata</span>
-                    </span>
-                    <button role="switch" :aria-checked="person.enabled" :aria-label="'Accesso per ' + person.name" :disabled="!!pending || (!person.eligible && !person.enabled)" @click="toggle(person)"
-                        class="flex h-6 w-11 shrink-0 items-center rounded-full p-1 transition disabled:opacity-50" :class="person.enabled ? 'bg-[hsl(var(--primary-app))]' : 'bg-gray-300'">
-                        <span class="h-4 w-4 rounded-full bg-white shadow transition-transform" :class="{ 'translate-x-5': person.enabled }"></span>
-                    </button>
-                </div>
-            </aside>
         </div>
     </AuthenticatedLayout>
 </template>
+
+<style scoped>
+.access-trigger { anchor-name: --training-trigger; }
+.access-panel {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    width: min(360px, 100vw - 32px);
+    max-height: min(520px, 85dvh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+@supports (position-anchor: --training-trigger) {
+    @media (min-width: 640px) and (min-height: 600px) {
+        .access-panel {
+            position-anchor: --training-trigger;
+            inset: calc(anchor(bottom) + 8px) anchor(right) 16px auto;
+            margin: 0;
+            height: fit-content;
+            max-height: min(520px, 100dvh - 300px);
+        }
+    }
+}
+</style>
