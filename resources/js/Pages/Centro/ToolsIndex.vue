@@ -18,9 +18,9 @@ defineProps({ showAiTraining: Boolean, showWebRepositories: Boolean, showTesting
         <div class="py-8">
             <div class="mx-auto max-w-[1600px] px-4 sm:px-6 lg:px-8">
                 <div class="grid items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                    <Link v-if="showAiTraining" :href="route('tools.ai.index')" class="ai-card surface group relative isolate flex min-h-[166px] flex-col justify-between overflow-hidden p-5">
+                    <Link v-if="showAiTraining" :href="route('tools.ai.index')" class="ai-card web-repositories-card surface text-white group relative isolate flex min-h-[166px] flex-col justify-between overflow-hidden p-5">
                         <span class="flex items-center justify-between">
-                            <span class="grid h-11 w-11 place-items-center rounded-[var(--radius-sm)] bg-white/15"><Sparkles class="h-6 w-6" /></span>
+                            <span class="tool-card-icon grid h-11 w-11 place-items-center rounded-[var(--radius-sm)] bg-white/15"><Sparkles class="h-6 w-6" /></span>
                             <span class="rounded-full border border-white/30 px-3 py-1 text-xs font-semibold">Formazione</span>
                         </span>
                         <span class="flex items-end justify-between gap-3">
@@ -131,11 +131,6 @@ defineProps({ showAiTraining: Boolean, showWebRepositories: Boolean, showTesting
 </template>
 
 <style scoped>
-.ai-card.surface {
-    color: white;
-    background: linear-gradient(120deg, #171a48, #4530a3 65%, #065566);
-    border-color: #ffffff38;
-}
 .ai-card::before, .ai-card::after {
     content: "";
     position: absolute;
