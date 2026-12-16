@@ -77,6 +77,23 @@ class FigmaIntegrationTest extends TestCase
         $this->assertStringNotContainsString('file_content:read', $message);
     }
 
+    public function test_scope_diagnosis_distinguishes_granted_and_required_permissions(): void
+    {
+        $this->actingAs($this->userWithRole('superadmin'));
+        $this->put(route('settings.figma.update'), ['team_id' => '123', 'token' => 'saved']);
+        $denied = fn ($scopes) => Http::response([
+            'message' => "Invalid scope: $scopes. This endpoint requires the file_read or files:read or projects:read scope.",
+        ], 403);
+        Http::fake(fn ($r) => $denied($r->hasHeader('X-Figma-Token', 'saved')
+            ? 'current_user:read file_content:read file_metadata:read'
+            : 'current_user:read projects:read'));
+        $this->post(route('settings.figma.test'))->assertSessionHasErrors('figma_test');
+        $this->assertStringContainsString('token salvato. Figma non elenca projects:read', session('errors')->first('figma_test'));
+        $this->post(route('settings.figma.test'), ['token' => 'draft', 'team_id' => '123'])
+            ->assertSessionHasErrors('figma_test');
+        $this->assertStringContainsString('token appena inserito. Figma elenca un permesso', session('errors')->first('figma_test'));
+    }
+
     public function test_admin_can_load_figma_projects_from_configured_team(): void
     {
         Http::fake([

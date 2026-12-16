@@ -64,7 +64,9 @@ class FigmaIntegrationController extends Controller
         try {
             $count = count($figma->projects($request->input('team_id'), $request->input('token')));
         } catch (Throwable $exception) {
-            return back()->withErrors(['figma_test' => $this->friendlyError($exception)]);
+            $source = $request->filled('token') ? 'Test del token appena inserito.' : 'Test del token salvato.';
+
+            return back()->withErrors(['figma_test' => $source.' '.$this->friendlyError($exception)]);
         }
 
         $note = $request->filled('token') ? ' Premi Salva Figma per usare il nuovo token.' : '';
@@ -200,6 +202,30 @@ class FigmaIntegrationController extends Controller
         return $project;
     }
 
+    private function scopeError(RequestException $exception): string
+    {
+        $message = $exception->response->json('message') ?? $exception->response->json('err');
+        $message = is_string($message) ? strtolower($message) : '';
+        $generic = 'Figma ha rifiutato i permessi del token senza indicare quale autorizzazione manca.';
+
+        // Figma lists granted scopes before the endpoint requirements.
+        if (! preg_match('/invalid scope\b(.*?)this endpoint requires\b(.*)/s', $message, $parts)) {
+            return preg_match('/\brequired\s+projects:read\b/', $message)
+                ? 'Figma indica projects:read come requisito per leggere i progetti del team.'
+                : $generic;
+        }
+
+        if (! str_contains($parts[2], 'projects:read') || ! preg_match('/\b[a-z_]+:read\b/', $parts[1])) {
+            return $generic;
+        }
+
+        if (preg_match('/\b(?:projects:read|files:read|file_read)\b/', $parts[1])) {
+            return 'Figma elenca un permesso di lettura compatibile ma ha rifiutato la richiesta. Non è confermato che manchi projects:read.';
+        }
+
+        return 'Figma non elenca projects:read tra i permessi ricevuti. Verifica di aver copiato il token generato dopo aver selezionato Projects → Read.';
+    }
+
     private function friendlyError(Throwable $exception): string
     {
         $status = $exception instanceof RequestException ? $exception->response->status() : null;
@@ -210,8 +236,7 @@ class FigmaIntegrationController extends Controller
 
             return match (true) {
                 str_contains($reason, 'expired') => 'Figma segnala che il token è scaduto.',
-                str_contains($reason, 'scope') && str_contains($reason, 'projects:read') => 'Figma richiede il permesso projects:read per leggere i progetti del team.',
-                str_contains($reason, 'scope') => 'Figma segnala permessi insufficienti per questa operazione.',
+                str_contains($reason, 'scope') => $this->scopeError($exception),
                 $status === 401, str_contains($reason, 'invalid token') => 'Figma non riconosce il token. Verifica di aver copiato il Personal Access Token completo.',
                 default => 'Figma ha negato l’accesso (403). Verifica il Team ID e che l’account del token possa accedere alla risorsa richiesta.',
             };
