@@ -21,6 +21,7 @@ class Wrapped2026Test extends TestCase
 
     public function test_private_first_open_is_per_account_and_replay_stays_available(): void
     {
+        $this->travelTo(now()->setDate(2026, 12, 14));
         $this->get('/wrapped/2026')->assertRedirect(route('login'));
         $this->post('/wrapped/2026/seen')->assertRedirect(route('login'));
         foreach (['admin', 'superadmin', 'editor', 'guest'] as $role) {
@@ -31,6 +32,21 @@ class Wrapped2026Test extends TestCase
             $this->get('/dashboard')->assertInertia(fn ($p) => $p->where('wrapped2026.auto', false));
             $this->get('/wrapped/2026')->assertOk();
         }
+    }
+
+    public function test_wrapped_disappears_at_italian_midnight(): void
+    {
+        $this->actingAs($this->account('editor'));
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-31 22:59:59 UTC'));
+        $this->get('/dashboard')->assertInertia(fn ($p) => $p
+            ->where('wrapped2026.expiresAt', now()->timestamp + 1));
+        $this->get('/wrapped/2026')->assertOk();
+
+        $this->travel(1)->second();
+        $this->get('/dashboard')->assertInertia(fn ($p) => $p->where('wrapped2026', null));
+        $this->get('/wrapped/2026')->assertNotFound();
+        $this->postJson('/wrapped/2026/seen')->assertNotFound();
+        $this->assertDatabaseMissing('dashboard_widget_settings', ['widget_type' => 'wrapped_2026']);
     }
 
     public function test_summary_uses_recorded_closures_not_assignment_or_last_edit(): void

@@ -9,6 +9,16 @@ final class Wrapped2026
 {
     private const KEY = 'wrapped_2026';
 
+    public static function expiresAt(): int
+    {
+        return (new \DateTimeImmutable('2027-01-01 00:00:00', new \DateTimeZone('Europe/Rome')))->getTimestamp();
+    }
+
+    public static function available(): bool
+    {
+        return now()->getTimestamp() < self::expiresAt();
+    }
+
     public static function seen(string $user): bool
     {
         return DB::table('dashboard_widget_settings')->where('user_id', $user)

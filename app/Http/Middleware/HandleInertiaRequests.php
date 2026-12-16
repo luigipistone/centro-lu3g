@@ -7,6 +7,7 @@ use App\Services\SectionAvailabilityService;
 use App\Services\EventThemeService;
 use App\Services\NotificationDestination;
 use Closure;
+use App\Services\Wrapped2026;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -70,8 +71,8 @@ class HandleInertiaRequests extends Middleware
                     'completion_effect' => $completionEffect,
                 ] : null,
             ],
-            'wrapped2026' => fn () => $user
-                ? ['auto' => ! \App\Services\Wrapped2026::seen($user->id)] : null,
+            'wrapped2026' => fn () => $user && Wrapped2026::available()
+                ? ['auto' => ! Wrapped2026::seen($user->id), 'expiresAt' => Wrapped2026::expiresAt()] : null,
             'notifications' => fn () => $user ? $this->notificationPayload($user->id, $role) : ['active' => 0, 'unread' => 0, 'latest' => []],
             'sectionVisibility' => fn () => $user ? app(SectionAvailabilityService::class)->statuses() : [],
             'eventTheme' => fn () => app(EventThemeService::class)->forUser($user?->id),

@@ -107,6 +107,27 @@ watch(() => page.props.eventTheme, (theme) => {
 });
 const currentRole = computed(() => page.props.auth?.user?.role || 'guest');
 const wrapped = ref(null);
+const wrappedExpired = ref(false);
+const wrappedOffer = computed(() => wrappedExpired.value ? null : page.props.wrapped2026);
+
+watch(() => page.props.wrapped2026?.expiresAt, (expiresAt, _, cleanup) => {
+    if (!expiresAt) return;
+    let timer;
+    function checkExpiry() {
+        clearTimeout(timer);
+        const remaining = expiresAt * 1000 - Date.now();
+        wrappedExpired.value = remaining <= 0;
+        if (remaining > 0) timer = setTimeout(checkExpiry, Math.min(remaining, 2147483647));
+    }
+    checkExpiry();
+    window.addEventListener('pageshow', checkExpiry);
+    document.addEventListener('visibilitychange', checkExpiry);
+    cleanup(() => {
+        clearTimeout(timer);
+        window.removeEventListener('pageshow', checkExpiry);
+        document.removeEventListener('visibilitychange', checkExpiry);
+    });
+}, { immediate: true });
 const isSuperadmin = computed(() => currentRole.value === 'superadmin');
 const permissions = computed(() => page.props.auth?.user?.permissions || []);
 
@@ -400,7 +421,7 @@ const groups = computed(() => {
 
 <template>
     <div class="app-shell min-h-screen bg-[hsl(var(--background))]">
-        <Wrapped2026 v-if="page.props.wrapped2026" :key="page.props.auth.user.id" ref="wrapped" :auto="page.props.wrapped2026.auto" />
+        <Wrapped2026 v-if="wrappedOffer" :key="page.props.auth.user.id" ref="wrapped" :auto="wrappedOffer.auto" />
         <aside
             class="desktop-sidebar fixed inset-y-0 left-0 z-30 hidden flex-col border-r border-white/60 bg-white/62 shadow-[20px_0_55px_rgba(28,42,73,0.08)] backdrop-blur-2xl lg:flex"
             :class="{ 'is-collapsed': sidebarCollapsed, 'is-resizing': sidebarResizing }"
@@ -575,7 +596,7 @@ const groups = computed(() => {
                         </div>
 
                         <div class="flex items-center gap-1 sm:gap-2">
-                            <button v-if="page.props.wrapped2026" class="wrapped-launch" type="button"
+                            <button v-if="wrappedOffer" class="wrapped-launch" type="button"
                                 aria-label="Wrapped 2026" title="Wrapped 2026" aria-haspopup="dialog"
                                 @click="showingNavigationDropdown = false; wrapped.open()">
                                 <Gift aria-hidden="true" :size="20" />
@@ -725,10 +746,10 @@ const groups = computed(() => {
                 </div>
             </nav>
 
-            <header class="relative z-[2000] overflow-visible border-b border-white/70 bg-white/72 backdrop-blur-xl" v-if="$slots.header || page.props.wrapped2026" :class="{ 'hidden lg:block': !$slots.header }">
+            <header class="relative z-[2000] overflow-visible border-b border-white/70 bg-white/72 backdrop-blur-xl" v-if="$slots.header || wrappedOffer" :class="{ 'hidden lg:block': !$slots.header }">
                 <div class="relative z-[2001] min-w-0 overflow-visible px-4 py-6 sm:px-6 lg:px-8"
-                    :class="{ 'lg:flex lg:items-center lg:gap-5': page.props.wrapped2026 }">
-                    <template v-if="page.props.wrapped2026">
+                    :class="{ 'lg:flex lg:items-center lg:gap-5': wrappedOffer }">
+                    <template v-if="wrappedOffer">
                         <div class="min-w-0 flex-1"><slot name="header" /></div>
                         <button class="wrapped-launch hidden lg:inline-flex" type="button"
                             aria-haspopup="dialog" @click="wrapped.open()">
