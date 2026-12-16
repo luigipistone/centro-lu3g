@@ -56,7 +56,7 @@ class GoogleDriveStorage
     {
         $response = $this->request()->get(self::API.'/'.rawurlencode($id), [
             'supportsAllDrives' => 'true',
-            'fields' => 'id,name,mimeType,driveId,trashed,capabilities(canAddChildren,canDownload,canTrash)',
+            'fields' => 'id,name,mimeType,driveId,parents,trashed,capabilities(canAddChildren,canDownload,canTrash)',
         ]);
         if (! $response->successful()) throw new RuntimeException('File o cartella Drive non disponibile.');
         $file = $response->json();
@@ -117,6 +117,32 @@ class GoogleDriveStorage
         return $result->json();
     }
 
+    public function trainingFolder(): string
+    {
+        $root = $this->folder($this->root());
+        $work = $root['id'];
+        if (strcasecmp(trim($root['name']), 'Work') !== 0) {
+            $matches = [];
+            $cursor = null;
+            $seen = [];
+            do {
+                $page = $this->folders($root['id'], $cursor);
+                foreach ($page['folders'] as $folder) {
+                    if (strcasecmp(trim($folder['name']), 'Work') === 0) $matches[] = $folder['id'];
+                }
+                $cursor = $page['cursor'];
+                if (isset($seen[$cursor])) throw new RuntimeException('Paginazione Drive non valida.');
+                $seen[$cursor] = true;
+            } while ($cursor !== null);
+            if (count($matches) !== 1) {
+                throw ValidationException::withMessages(['file' => 'Cartella Work assente o duplicata. Verifica il Drive aziendale.']);
+            }
+            $work = $matches[0];
+        }
+
+        return $this->findOrCreateFolder($work, 'AI LU3G')['id'];
+    }
+
     public function clientFolder(string $client, string $year): array
     {
         $yearFolder = $this->findOrCreateFolder($this->root(), $year);
@@ -175,9 +201,12 @@ class GoogleDriveStorage
         if (! $response->successful() || $response->json('trashed') !== true) throw new RuntimeException('Eliminazione Drive non riuscita.');
     }
 
-    public function download(string $id)
+    public function download(string $id, ?string $expectedParent = null)
     {
         $file = $this->metadata($id);
+        if ($expectedParent !== null && ! in_array($expectedParent, $file['parents'] ?? [], true)) {
+            throw new RuntimeException('File spostato.');
+        }
         if (! ($file['capabilities']['canDownload'] ?? false)) throw new RuntimeException('Download non disponibile.');
         $response = $this->request()->withOptions(['stream' => true])->get(self::API.'/'.rawurlencode($id), ['alt' => 'media', 'supportsAllDrives' => 'true']);
         if (! $response->successful()) throw new RuntimeException('Download Drive non riuscito.');

@@ -139,6 +139,12 @@ Route::middleware('auth')->group(function () {
     Route::get('/clients/import', [CentroPageController::class, 'clientCsvImportPage'])->name('clients.import');
     Route::post('/clients/import/preview', [CentroPageController::class, 'previewClientCsv'])->name('clients.import.preview');
     Route::post('/clients/import', [CentroPageController::class, 'importClientCsv'])->name('clients.import.store');
+    Route::prefix('tools/ai-lu3g')->name('tools.ai.')->controller(\App\Http\Controllers\AiTrainingController::class)->group(function () {
+        Route::get('/', 'index')->name('index');
+        Route::post('/files', 'store')->middleware('throttle:30,1,ai-training:')->name('store');
+        Route::get('/files/{id}', 'download')->whereUuid('id')->name('download');
+        Route::put('/access/{id}', 'access')->whereUuid('id')->name('access');
+    });
     Route::get('/tools', [WebRepositoryController::class, 'tools'])->name('tools.index');
     Route::get('/tools/smtp-analysis', [\App\Http\Controllers\SmtpAnalysisController::class, 'index'])->name('tools.smtp-analysis');
     Route::post('/tools/smtp-provision/plan', [\App\Http\Controllers\SmtpProvisionController::class, 'plan'])->middleware('throttle:6,1,smtp-plan:')->name('tools.smtp-provision.plan');

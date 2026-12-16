@@ -20,6 +20,7 @@ class WebRepositoryController extends Controller
     public function tools(Request $request): Response
     {
         return Inertia::render('Centro/ToolsIndex', [
+            'showAiTraining' => \App\Services\AiTrainingAccess::allowed($request->user()),
             'showWebRepositories' => $this->canView($request),
             'showSmtpAnalysis' => DB::table('user_roles')->where('user_id', $request->user()->id)->where('role', 'superadmin')->exists(),
             'showTestingSites' => app(\App\Services\TestingSiteAccess::class)->allowed($request->user()),

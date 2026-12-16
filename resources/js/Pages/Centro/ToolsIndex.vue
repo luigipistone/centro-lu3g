@@ -1,9 +1,9 @@
 <script setup>
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import { Head, Link } from '@inertiajs/vue3';
-import { ArrowRight, FileImage, FileText, Files, Film, GitBranch, ImageMinus, Images, Link2, Palette, QrCode, Scissors, Send, Tags, TextCursorInput, Type } from '@lucide/vue';
+import { Sparkles, ArrowRight, FileImage, FileText, Files, Film, GitBranch, ImageMinus, Images, Link2, Palette, QrCode, Scissors, Send, Tags, TextCursorInput, Type } from '@lucide/vue';
 
-defineProps({ showWebRepositories: Boolean, showTestingSites: Boolean, showSmtpAnalysis: Boolean });
+defineProps({ showAiTraining: Boolean, showWebRepositories: Boolean, showTestingSites: Boolean, showSmtpAnalysis: Boolean });
 </script>
 
 <template>
@@ -18,6 +18,16 @@ defineProps({ showWebRepositories: Boolean, showTestingSites: Boolean, showSmtpA
         <div class="py-8">
             <div class="mx-auto max-w-[1600px] px-4 sm:px-6 lg:px-8">
                 <div class="grid items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    <Link v-if="showAiTraining" :href="route('tools.ai.index')" class="ai-card surface group relative isolate flex min-h-[166px] flex-col justify-between overflow-hidden p-5">
+                        <span class="flex items-center justify-between">
+                            <span class="grid h-11 w-11 place-items-center rounded-[var(--radius-sm)] bg-white/15"><Sparkles class="h-6 w-6" /></span>
+                            <span class="rounded-full border border-white/30 px-3 py-1 text-xs font-semibold">Formazione</span>
+                        </span>
+                        <span class="flex items-end justify-between gap-3">
+                            <span><span class="block text-lg font-semibold">AI LU3G</span><span class="mt-1 block text-sm">Guide, slide e materiali sull’AI.</span></span>
+                            <ArrowRight class="mb-1 h-4 w-4 shrink-0" />
+                        </span>
+                    </Link>
                     <Link v-if="showSmtpAnalysis" :href="route('tools.smtp-analysis')" class="surface group order-1 flex min-h-[166px] flex-col justify-between p-5">
                         <Send class="h-6 w-6 text-[hsl(var(--primary-app))]" />
                         <span><span class="tool-card-title block text-base font-semibold text-gray-900">SMTP</span><span class="mt-1 block text-sm text-gray-500">Analisi DNS e creazione guidata di dominio, casella e DKIM.</span></span>
@@ -121,6 +131,29 @@ defineProps({ showWebRepositories: Boolean, showTestingSites: Boolean, showSmtpA
 </template>
 
 <style scoped>
+.ai-card.surface {
+    color: white;
+    background: linear-gradient(120deg, #171a48, #4530a3 65%, #065566);
+    border-color: #ffffff38;
+}
+.ai-card::before, .ai-card::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    width: 130%;
+    height: 110%;
+    top: -66%;
+    left: -16%;
+    border: 2px solid #99fff9aa;
+    border-radius: 50%;
+    box-shadow: 0 0 22px #38d8ff99, 0 0 0 8px #ffffff18, 0 0 0 18px #ffffff10;
+    transform: rotate(-15deg);
+    animation: ai-wave 7s ease-in-out infinite alternate;
+}
+.ai-card::after { animation-delay: -5s; opacity: .6; }
+@keyframes ai-wave { to { transform: translateX(10%) rotate(9deg); } }
+@media (prefers-reduced-motion: reduce) { .ai-card::before, .ai-card::after { animation: none; } }
+
 .web-repositories-card {
     border-color: rgba(255, 255, 255, 0.16);
     background: linear-gradient(115deg, #0c6671, #155786, #235e83, #0c6671);
