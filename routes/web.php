@@ -85,6 +85,8 @@ Route::get('/airmail/{token}/files/{fileId}', [AirmailController::class, 'downlo
 Route::get('/dashboard', [CentroPageController::class, 'dashboard'])->middleware(['auth', 'verified'])->name('dashboard');
 
 Route::middleware('auth')->group(function () {
+    Route::get('/wrapped/2026', [\App\Http\Controllers\WrappedController::class, 'show'])->name('wrapped.show');
+    Route::post('/wrapped/2026/seen', [\App\Http\Controllers\WrappedController::class, 'seen'])->name('wrapped.seen');
     Route::prefix('requests')->name('requests.')->controller(\App\Http\Controllers\GmailRequestsController::class)->group(function () {
         Route::get('/', 'index')->name('index');
         Route::get('/gmail', 'settings')->name('gmail.settings');

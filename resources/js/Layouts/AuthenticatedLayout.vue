@@ -1,4 +1,6 @@
 <script setup>
+import Wrapped2026 from '@/Components/Wrapped2026.vue';
+import { Gift } from '@lucide/vue';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import Dropdown from '@/Components/Dropdown.vue';
 import DropdownLink from '@/Components/DropdownLink.vue';
@@ -104,6 +106,7 @@ watch(() => page.props.eventTheme, (theme) => {
     initializeTheme();
 });
 const currentRole = computed(() => page.props.auth?.user?.role || 'guest');
+const wrapped = ref(null);
 const isSuperadmin = computed(() => currentRole.value === 'superadmin');
 const permissions = computed(() => page.props.auth?.user?.permissions || []);
 
@@ -397,6 +400,7 @@ const groups = computed(() => {
 
 <template>
     <div class="app-shell min-h-screen bg-[hsl(var(--background))]">
+        <Wrapped2026 v-if="page.props.wrapped2026" :key="page.props.auth.user.id" ref="wrapped" :auto="page.props.wrapped2026.auto" />
         <aside
             class="desktop-sidebar fixed inset-y-0 left-0 z-30 hidden flex-col border-r border-white/60 bg-white/62 shadow-[20px_0_55px_rgba(28,42,73,0.08)] backdrop-blur-2xl lg:flex"
             :class="{ 'is-collapsed': sidebarCollapsed, 'is-resizing': sidebarResizing }"
@@ -503,6 +507,9 @@ const groups = computed(() => {
             </div>
 
             <div :class="['flex-1 overflow-y-auto pt-4', sidebarCollapsed ? 'px-2' : 'p-3']">
+                <button v-if="page.props.wrapped2026" type="button" class="nav-link mb-3 w-full" title="Wrapped 2026" aria-label="Wrapped 2026" @click="wrapped.open()">
+                    <Gift class="h-5 w-5 shrink-0" /><span v-if="!sidebarCollapsed">Wrapped 2026</span>
+                </button>
                 <div v-for="group in groups" :key="group.label" class="mb-5">
                     <button
                         v-if="group.collapsible && !sidebarCollapsed"
@@ -658,6 +665,9 @@ const groups = computed(() => {
                     class="relative z-30 max-h-[calc(100dvh-4rem)] overflow-y-auto border-t border-white/60 bg-white/95 backdrop-blur-2xl lg:hidden"
                 >
                     <div class="space-y-1 pb-3 pt-2">
+                        <button v-if="page.props.wrapped2026" type="button" class="nav-link w-full" @click="showingNavigationDropdown = false; wrapped.open()">
+                            <Gift class="h-5 w-5" /> Wrapped 2026
+                        </button>
                         <template v-for="group in groups" :key="group.label">
                             <button
                                 v-if="group.collapsible"
