@@ -34,6 +34,49 @@ class FigmaIntegrationTest extends TestCase
         $this->assertSame(now('Europe/Rome')->addDays(90)->toDateString(), $settings->token_expires_at);
     }
 
+    public function test_figma_check_prefers_unsaved_values_and_leaves_settings_unchanged(): void
+    {
+        Http::fake(['api.figma.com/v1/teams/*/projects' => Http::response(['projects' => []])]);
+        $this->actingAs($this->userWithRole('superadmin'));
+        $this->put(route('settings.figma.update'), ['team_id' => '123', 'token' => 'saved']);
+        $saved = DB::table('figma_settings')->first();
+        $this->post(route('settings.figma.test'), ['team_id' => '456', 'token' => ' draft '])
+            ->assertSessionHasNoErrors()->assertSessionHas('status', fn ($msg) => str_contains($msg, 'Salva Figma'));
+        Http::assertSent(fn ($r) => $r->url() === 'https://api.figma.com/v1/teams/456/projects' && $r->hasHeader('X-Figma-Token', 'draft'));
+        $this->assertEquals($saved, DB::table('figma_settings')->first());
+        $this->post(route('settings.figma.test'))->assertSessionHasNoErrors();
+        Http::assertSent(fn ($r) => $r->url() === 'https://api.figma.com/v1/teams/123/projects' && $r->hasHeader('X-Figma-Token', 'saved'));
+    }
+
+    public function test_figma_check_distinguishes_denied_team_without_exposing_response(): void
+    {
+        Http::fake(['api.figma.com/*' => Http::response(['err' => 'Forbidden private-value'], 403)]);
+        $input = ['team_id' => '123', 'token' => 'draft'];
+        $this->actingAs($this->userWithRole('admin'))->post(route('settings.figma.test'), $input)->assertForbidden();
+        Http::assertNothingSent();
+        $this->actingAs($this->userWithRole('superadmin'))->post(route('settings.figma.test'), $input)
+            ->assertSessionHasErrors('figma_test')
+            ->assertSessionMissing('_old_input.token');
+        $message = session('errors')->first('figma_test');
+        $this->assertStringContainsString('403', $message);
+        $this->assertStringNotContainsString('private-value', $message);
+        $this->assertDatabaseCount('figma_settings', 0);
+    }
+
+    public function test_figma_scope_error_uses_message_even_when_err_is_generic(): void
+    {
+        Http::fake(['api.figma.com/*' => Http::response([
+            'err' => 'Forbidden',
+            'message' => 'Invalid scope. Required projects:read. Other file_content:read.',
+        ], 403)]);
+        $this->actingAs($this->userWithRole('superadmin'))
+            ->post(route('settings.figma.test'), ['team_id' => '123', 'token' => 'draft'])
+            ->assertSessionHasErrors('figma_test');
+        $message = session('errors')->first('figma_test');
+        $this->assertStringContainsString('projects:read', $message);
+        $this->assertStringNotContainsString('file_content:read', $message);
+    }
+
     public function test_admin_can_load_figma_projects_from_configured_team(): void
     {
         Http::fake([

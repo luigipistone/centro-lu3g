@@ -10,18 +10,25 @@ use RuntimeException;
 
 class FigmaService
 {
-    public function projects(): array
+    public function projects(?string $teamId = null, ?string $token = null): array
     {
-        $settings = $this->settings();
-
-        if (blank($settings->team_id)) {
+        $settings = blank($token) || $teamId === null ? $this->settings() : null;
+        $teamId ??= $settings->team_id;
+        if (blank($teamId)) {
             throw new RuntimeException('Inserisci il Team ID Figma nelle impostazioni.');
         }
 
-        return $this->client($settings)
-            ->get("https://api.figma.com/v1/teams/{$settings->team_id}/projects")
-            ->throw()
-            ->json('projects', []);
+        $teamId = rawurlencode(trim($teamId));
+
+        $response = $this->client($settings, $token)
+            ->withoutRedirecting()
+            ->get("https://api.figma.com/v1/teams/{$teamId}/projects")
+            ->throw();
+        if (! $response->successful() || ! is_array($response->json('projects'))) {
+            throw new RuntimeException('Figma non ha restituito un elenco di progetti valido.');
+        }
+
+        return $response->json('projects');
     }
 
     public function files(string $projectId): array
@@ -60,10 +67,10 @@ class FigmaService
         return $settings;
     }
 
-    private function client(object $settings): PendingRequest
+    private function client(?object $settings, ?string $token = null): PendingRequest
     {
         return Http::acceptJson()
-            ->withHeaders(['X-Figma-Token' => Crypt::decryptString($settings->encrypted_token)])
+            ->withHeaders(['X-Figma-Token' => filled($token) ? trim($token) : Crypt::decryptString($settings->encrypted_token)])
             ->connectTimeout(8)
             ->timeout(20)
             ->retry(2, 250);

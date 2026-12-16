@@ -51,13 +51,25 @@ class FigmaIntegrationController extends Controller
     {
         $this->ensureSuperadmin($request);
 
+        $input = validator($request->only('team_id', 'token'), [
+            'team_id' => ['sometimes', 'required', 'string', 'regex:/^[0-9]+$/D', 'max:255'],
+            'token' => ['nullable', 'string', 'max:4000', 'regex:/^\S+$/uD'],
+        ]);
+        if ($input->fails()) {
+            return back()->withErrors(['figma_test' => $input->errors()->has('team_id')
+                ? 'Inserisci solo il Team ID numerico di Figma.'
+                : 'Inserisci il token personale senza spazi o prefissi.']);
+        }
+
         try {
-            $count = count($figma->projects());
+            $count = count($figma->projects($request->input('team_id'), $request->input('token')));
         } catch (Throwable $exception) {
             return back()->withErrors(['figma_test' => $this->friendlyError($exception)]);
         }
 
-        return back()->with('status', "Connessione Figma riuscita: {$count} progetti trovati.");
+        $note = $request->filled('token') ? ' Premi Salva Figma per usare il nuovo token.' : '';
+
+        return back()->with('status', "Connessione Figma riuscita. Progetti trovati: {$count}.".$note);
     }
 
     public function projects(Request $request, FigmaService $figma): JsonResponse
@@ -192,11 +204,25 @@ class FigmaIntegrationController extends Controller
     {
         $status = $exception instanceof RequestException ? $exception->response->status() : null;
 
+        if (in_array($status, [401, 403], true)) {
+            // Do not forward the upstream body to the browser.
+            $reason = strtolower($exception->response->body());
+
+            return match (true) {
+                str_contains($reason, 'expired') => 'Figma segnala che il token è scaduto.',
+                str_contains($reason, 'scope') && str_contains($reason, 'projects:read') => 'Figma richiede il permesso projects:read per leggere i progetti del team.',
+                str_contains($reason, 'scope') => 'Figma segnala permessi insufficienti per questa operazione.',
+                $status === 401, str_contains($reason, 'invalid token') => 'Figma non riconosce il token. Verifica di aver copiato il Personal Access Token completo.',
+                default => 'Figma ha negato l’accesso (403). Verifica il Team ID e che l’account del token possa accedere alla risorsa richiesta.',
+            };
+        }
+
         return match ($status) {
-            401, 403 => 'Token Figma non valido, scaduto o privo dei permessi projects:read e file_content:read.',
             404 => 'Team o progetto Figma non trovato.',
             429 => 'Figma ha temporaneamente limitato le richieste. Riprova tra poco.',
-            default => $exception->getMessage(),
+            default => $exception instanceof RequestException
+                ? 'Figma ha restituito un errore ('.$status.').'
+                : $exception->getMessage(),
         };
     }
 }

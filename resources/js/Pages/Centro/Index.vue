@@ -1728,6 +1728,8 @@ function sendTestEmail() {
     });
 }
 
+watch(() => [figmaSettingsForm.team_id, figmaSettingsForm.token], () => figmaTestForm.clearErrors());
+
 function saveFigmaSettings() {
     const hadNewToken = Boolean(figmaSettingsForm.token);
 
@@ -1752,7 +1754,10 @@ function saveFigmaSettings() {
 }
 
 function testFigmaConnection() {
-    figmaTestForm.post(route('settings.figma.test'), { preserveScroll: true });
+    figmaTestForm.transform(() => ({
+        team_id: figmaSettingsForm.team_id.trim(),
+        token: figmaSettingsForm.token.trim() || null,
+    })).post(route('settings.figma.test'), { preserveScroll: true });
 }
 
 function saveGitHubSettings() {
@@ -6436,7 +6441,7 @@ function calendarDayStyle(sectionMonth, cell) {
                                         : 'border-gray-100 bg-gray-50 text-gray-600',
                                 ]"
                             >
-                                Il token scade il <strong>{{ dateIt(figmaSettingsForm.token_expires_at) }}</strong>.
+                                Scadenza stimata a 90 giorni dal salvataggio · <strong>{{ dateIt(figmaSettingsForm.token_expires_at) }}</strong>.
                                 <span v-if="figmaSettingsForm.token_days_remaining <= 14"> Generane uno nuovo prima della scadenza.</span>
                             </div>
                         </div>
@@ -6448,9 +6453,9 @@ function calendarDayStyle(sectionMonth, cell) {
 
                     <div class="app-card">
                         <h3 class="section-title"><span class="section-icon"><RefreshCw class="h-4 w-4" :stroke-width="1.7" /></span>Verifica connessione</h3>
-                        <p class="mt-2 text-sm text-gray-500">Controlla token, permessi e accesso ai progetti del team configurato.</p>
+                        <p class="mt-2 text-sm text-gray-500">{{ figmaSettingsForm.token.trim() ? 'Prova il nuovo token senza salvarlo.' : 'Usa il token salvato.' }} Il test verifica la lettura dei progetti del team.</p>
                         <p v-if="figmaTestForm.errors.figma_test" class="mt-4 rounded-[var(--radius-sm)] border border-red-100 bg-red-50 px-3 py-2 text-sm text-red-700">{{ figmaTestForm.errors.figma_test }}</p>
-                        <button type="button" class="btn btn-outline mt-5" :disabled="figmaTestForm.processing || !figmaSettingsForm.token_saved" @click="testFigmaConnection">
+                        <button type="button" class="btn btn-outline mt-5" :disabled="figmaTestForm.processing || figmaSettingsForm.processing || (!figmaSettingsForm.token.trim() && !figmaSettingsForm.token_saved)" @click="testFigmaConnection">
                             <RefreshCw class="h-4 w-4" :class="{ 'animate-spin': figmaTestForm.processing }" :stroke-width="1.7" />
                             {{ figmaTestForm.processing ? 'Verifica...' : 'Testa connessione' }}
                         </button>
