@@ -22,7 +22,8 @@ class Wrapped2026Test extends TestCase
     public function test_private_first_open_is_per_account_and_replay_stays_available(): void
     {
         $this->get('/wrapped/2026')->assertRedirect(route('login'));
-        foreach (['admin', 'superadmin'] as $role) {
+        $this->post('/wrapped/2026/seen')->assertRedirect(route('login'));
+        foreach (['admin', 'superadmin', 'editor', 'guest'] as $role) {
             $this->actingAs($this->account($role))->get('/dashboard')->assertInertia(fn ($p) => $p->where('wrapped2026.auto', true));
             $this->get('/wrapped/2026')->assertOk()->assertViewHas('stats', fn ($s) => $s['personal'] === 0);
             $this->postJson('/wrapped/2026/seen')->assertOk()->assertJson(['first' => true]);
@@ -30,13 +31,6 @@ class Wrapped2026Test extends TestCase
             $this->get('/dashboard')->assertInertia(fn ($p) => $p->where('wrapped2026.auto', false));
             $this->get('/wrapped/2026')->assertOk();
         }
-        foreach (['guest', 'editor'] as $role) {
-            $this->actingAs($this->account($role))->get('/wrapped/2026')->assertForbidden();
-            $this->postJson('/wrapped/2026/seen')->assertForbidden();
-        }
-        $this->actingAs($this->account('admin'));
-        DB::table('role_permissions')->where(['role'=>'admin','permission'=>'tasks.view'])->update(['allowed'=>false]);
-        $this->get('/wrapped/2026')->assertForbidden();
     }
 
     public function test_summary_uses_recorded_closures_not_assignment_or_last_edit(): void
@@ -67,5 +61,9 @@ class Wrapped2026Test extends TestCase
         $response = $this->actingAs($a)->get('/wrapped/2026')->assertOk()->assertDontSee('Private project')->assertDontSee('Private title');
         $stats = $response->viewData('stats');
         $this->assertSame([1, 1, 2, 1, 1, 1, 1], [$stats['personal'], $stats['projects'], $stats['team'], $stats['teamProjects'], $stats['shared'], $stats['months'][1], $stats['days'][0]]);
+        $other = $this->actingAs($b)->get('/wrapped/2026?user_id='.$a->id)->assertOk()->viewData('stats');
+        $this->assertSame([0, 1, 2], [$other['months'][1], $other['months'][2], $other['team']]);
+        $empty = $this->actingAs($this->account('guest'))->get('/wrapped/2026')->assertOk()->viewData('stats');
+        $this->assertSame([0, 0, 2], [$empty['personal'], $empty['projects'], $empty['team']]);
     }
 }

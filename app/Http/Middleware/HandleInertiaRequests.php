@@ -70,7 +70,7 @@ class HandleInertiaRequests extends Middleware
                     'completion_effect' => $completionEffect,
                 ] : null,
             ],
-            'wrapped2026' => fn () => $user && \App\Services\Wrapped2026::allowed($role)
+            'wrapped2026' => fn () => $user
                 ? ['auto' => ! \App\Services\Wrapped2026::seen($user->id)] : null,
             'notifications' => fn () => $user ? $this->notificationPayload($user->id, $role) : ['active' => 0, 'unread' => 0, 'latest' => []],
             'sectionVisibility' => fn () => $user ? app(SectionAvailabilityService::class)->statuses() : [],

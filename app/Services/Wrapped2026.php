@@ -9,13 +9,6 @@ final class Wrapped2026
 {
     private const KEY = 'wrapped_2026';
 
-    public static function allowed(?string $role): bool
-    {
-        return in_array($role, ['admin', 'superadmin'], true)
-            && app(RolePermissionService::class)->allows($role, 'tasks.view')
-            && app(RolePermissionService::class)->allows($role, 'projects.view');
-    }
-
     public static function seen(string $user): bool
     {
         return DB::table('dashboard_widget_settings')->where('user_id', $user)
