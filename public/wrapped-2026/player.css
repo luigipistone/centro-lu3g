@@ -160,8 +160,17 @@ footer {
     background: var(--accent);
     border-color: transparent;
 }
+#msg:empty {
+    display: none;
+}
 #msg {
-    font-size: 13px;
+    position: fixed;
+    bottom: 76px;
+    max-width: 90%;
+    background: #12090fe6;
+    border-radius: 12px;
+    padding: 8px 14px;
+    pointer-events: none;
     color: #cccbd4;
     min-height: 18px;
     text-align: center;
@@ -260,7 +269,7 @@ header {
     display: none;
 }
 #stage {
-    width: min(calc(100vw - 22px), calc((100svh - 206px) * 0.5625), 540px);
+    width: min(calc(100vw - 22px), calc((100svh - 180px) * 0.5625), 540px);
 }
 #nav {
     gap: 3px;

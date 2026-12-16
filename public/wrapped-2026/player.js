@@ -473,7 +473,7 @@ function render(index, time) {
         else disc(x, y, rand(j + 88) * 3, "#fff9e591");
     }
     if (index > 0 && index < 8)
-        rect(0, 1240, 1080, 560, grad(1240, "#1c0c2000", "#1c0c209e", 560));
+        rect(0, 1240, 1080, 680, grad(1240, "#1c0c2000", "#1c0c20aa", 680));
     if (index == 0) {
         disc(633, 965, 297, grad(680, iv, "#ffbb59", 560));
         ring(633, 965, 312, gold);
@@ -755,22 +755,22 @@ function render(index, time) {
             );
         for (let j = 0; j < 46; j++)
             fir(j * 26 - 30, 1430, 180 + rand(j) * 132, "#392538");
-        rect(0, 1280, 1080, 505, ink);
+        rect(0, 1280, 1080, 640, ink);
         for (let j = 0; j < 5; j++) {
             let x = 108 + j * 216;
             rect(
                 x - 83,
                 1336,
                 166,
-                465,
+                600,
                 grad(1336, "#ed906d", "#76415b", 440),
                 [83, 83, 0, 0],
             );
             for (let l = 0; l < 7; l++)
                 fir(
                     x - 60 + l * 20,
-                    1820,
-                    170 + rand(j * 7 + l) * 150,
+                    1950,
+                    300 + rand(j * 7 + l) * 150,
                     "#392538",
                 );
             for (let l = 0; l < 11; l++) {
@@ -825,7 +825,7 @@ function render(index, time) {
             g.globalAlpha = 1;
         });
         for (let j = 0; j < 19; j++)
-            fir(j * 68 - 65, 1880, 165 + rand(j) * 193, ink);
+            fir(j * 68 - 65, 1990, 275 + rand(j) * 193, ink);
     } else if (index === 6) {
         cap("06   /   TEAM LU3G", 245);
         type("Nuove vette", 530, 429, 158, "S", iv, 0.1);
@@ -950,7 +950,9 @@ function render(index, time) {
         tw(272, 550, 34);
         peak(120, 1056, 448, 496, "#7595ac", "#536783", iv);
         peak(588, 976, 440, 483, "#446783", "#224260", ice);
-        poly(ink, 0, 1460, 1080, 1028, 1080, 1785, 0, 1785);
+        poly(grad(1060, "#42637b", ink, 860), 0, 1460, 1080, 1028, 1080, 1920, 0, 1920);
+        poly("#ffffff14", 1080, 1059, 670, 1450, 800, 1390, 390, 1920, 1080, 1920);
+        poly("#05153155", 1080, 1340, 870, 1700, 934, 1620, 720, 1920, 1080, 1920);
         poly(ice, 0, 1445, 1080, 1013, 1080, 1059, 0, 1491);
         for (let j = 0; j < 4; j++) {
             let x = 61 + j * 224 + 47 * t,
@@ -1088,16 +1090,28 @@ function render(index, time) {
         );
         type("Grazie, team!", 540, 1721, 112, "S", gold, 1.38);
     }
+    // Continue the scene below the caption, keeping the centre clear.
+    if (index !== 5 && index !== 7) {
+        const forest = [0, 6, 8].includes(index);
+        const shade = forest ? "#124551" : "#25092266";
+        const shift = 12 * s(t * 0.6);
+        for (let j = 0; j < 34; j++) {
+            const x = j * 36 - 54 + shift;
+            const y = 1980 - 92 * s(j * 0.23 + index);
+            fir(x, y, 108 + rand(j + index) * 87, shade);
+        }
+        for (let j = 0; j < 19; j++) {
+            const x = j * 68 - 75 + shift * 2;
+            fir(x, 2010, 147 + rand(j) * 85 + 116 * Math.pow((x - 540) / 540, 4),
+                forest ? "#081929" : "#190f29a6");
+        }
+    }
     for (let j = 0; j < 112; j++) {
         let x = rand(j + 32) * 1090 + 19 * s(t + j),
             y = (rand(j + 56) * 1920 + t * (35 + rand(j) * 95)) % 1920;
         if (index === 8 && x > 76 && x < 1004 && y > 636 && y < 1587) continue;
         disc(x, y, 1 + rand(j + 47) * 4, "#fff9ebae");
     }
-    rect(0, 1782, 1080, 138, ink);
-    for (let x of [37, 1043]) line(x, 39, x, 1881, 2, gold);
-    for (let y of [39, 1881, 165, 1782]) line(37, y, 1043, y, 2, gold);
-    for (let x of [37, 1043]) for (let y of [39, 1881]) star(x, y, 20, 4, gold);
     for (let j = 0; j < 3; j++) {
         let y = 85 + j * 16;
         line(84, y, 103, y, 10, iv);
@@ -1107,18 +1121,6 @@ function render(index, time) {
     text("Il Centro", 174, 117, 43, iv, "D", -0.04);
     text("WRAPPED   •   2026", 993, 116, 33, iv, "D", 0.11, 500, "right");
     tw(540, 102, 31);
-    text("DATI FINO AL " + stats.until, 83, 1844, 29, iv, "D", 0.1);
-    text(
-        "0" + (index + 1) + "   /   09",
-        999,
-        1844,
-        30,
-        iv,
-        "D",
-        0.1,
-        225,
-        "right",
-    );
     g.fillStyle = pat;
     g.fillRect(0, 0, 1080, 1920);
     if (t > 5.52 && index < 8) {
@@ -1131,7 +1133,6 @@ function render(index, time) {
 }
 let elapsed = 0,
     ready = false;
-const hint = "Chiusure registrate nel 2026 · Tieni premuto per la pausa";
 let press = null;
 function bars() {
     Array.from($("nav").children).forEach((el, j) => {
@@ -1166,7 +1167,7 @@ function go(n) {
         ][i],
     );
     $("count").textContent = i + 1 + " / 9";
-    $("msg").textContent = hint;
+    $("msg").textContent = "";
     document.body.style.setProperty("--halo", themes[palette[i]][0] + "50");
     render(i, elapsed);
     bars();
@@ -1269,7 +1270,7 @@ function release(e) {
     const dx = e.clientX - q.x,
         dy = e.clientY - q.y;
     $("msg").textContent =
-        elapsed >= 6 ? "Fine · Premi ▶ per rivedere il tuo anno" : hint;
+        elapsed >= 6 ? "Fine · Premi ▶ per rivedere il tuo anno" : "";
     if (e.type === "pointerup") {
         if (Math.abs(dx) > 32 && Math.abs(dx) > Math.abs(dy))
             return step(dx < 0 ? 1 : -1);
