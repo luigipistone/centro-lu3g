@@ -61,14 +61,17 @@ class AiTrainingTest extends TestCase
 
     public function test_work_root_and_nested_work(): void
     {
-        foreach (['Work', 'Company'] as $name) {
+        foreach (['Work', 'Company', 'Drive'] as $name) {
             $drive = \Mockery::mock(GoogleDriveStorage::class)->makePartial();
             $drive->shouldReceive('root')->andReturn('root');
             $drive->shouldReceive('folder')->with('root')->andReturn(['id' => 'root', 'name' => $name]);
             if ($name !== 'Work') {
+                $drive->shouldAllowMockingProtectedMethods()->shouldReceive('sharedDriveName')->once()->andReturn($name === 'Drive' ? 'WORK' : 'Company');
+            }
+            if ($name === 'Company') {
                 $drive->shouldReceive('folders')->with('root', null)->once()->andReturn(['cursor' => null, 'folders' => [['name' => 'Work', 'id' => 'work']]]);
             }
-            $drive->shouldReceive('findOrCreateFolder')->with($name === 'Work' ? 'root' : 'work', 'AI LU3G')->once()->andReturn(['id' => 'ai']);
+            $drive->shouldReceive('findOrCreateFolder')->with($name === 'Company' ? 'work' : 'root', 'AI LU3G')->once()->andReturn(['id' => 'ai']);
             $this->assertSame('ai', $drive->trainingFolder());
         }
     }
@@ -79,6 +82,7 @@ class AiTrainingTest extends TestCase
         $drive->shouldReceive('root')->andReturn('root');
         $drive->shouldReceive('folder')->andReturn(['id' => 'root', 'name' => 'Company']);
         $drive->shouldReceive('folders')->andReturn(['cursor' => null, 'folders' => [['name' => 'Work', 'id' => 'a'], ['name' => 'WORK', 'id' => 'b']]]);
+        $drive->shouldAllowMockingProtectedMethods()->shouldReceive('sharedDriveName')->andReturn('Company');
         $drive->shouldNotReceive('findOrCreateFolder');
         $this->expectException(ValidationException::class);
         $drive->trainingFolder();

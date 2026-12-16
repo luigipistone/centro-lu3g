@@ -117,11 +117,22 @@ class GoogleDriveStorage
         return $result->json();
     }
 
+    protected function sharedDriveName(): string
+    {
+        $response = $this->request()->get('https://www.googleapis.com/drive/v3/drives/'.rawurlencode($this->root()), ['fields' => 'name']);
+        if (! $response->successful() || ! $response->json('name')) {
+            throw new RuntimeException('Nome del Drive non disponibile.');
+        }
+
+        return $response->json('name');
+    }
+
     public function trainingFolder(): string
     {
         $root = $this->folder($this->root());
         $work = $root['id'];
-        if (strcasecmp(trim($root['name']), 'Work') !== 0) {
+        // Drive can label the root file simply "Drive" even for the shared drive WORK.
+        if (strcasecmp(trim($root['name']), 'Work') !== 0 && strcasecmp(trim($this->sharedDriveName()), 'Work') !== 0) {
             $matches = [];
             $cursor = null;
             $seen = [];
