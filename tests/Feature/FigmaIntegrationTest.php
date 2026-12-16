@@ -36,16 +36,16 @@ class FigmaIntegrationTest extends TestCase
 
     public function test_figma_check_prefers_unsaved_values_and_leaves_settings_unchanged(): void
     {
-        Http::fake(['api.figma.com/v1/teams/*/projects' => Http::response(['projects' => []])]);
+        Http::fake(['api.figma.com/v2/teams/*/folders' => Http::response(['folders' => []])]);
         $this->actingAs($this->userWithRole('superadmin'));
         $this->put(route('settings.figma.update'), ['team_id' => '123', 'token' => 'saved']);
         $saved = DB::table('figma_settings')->first();
         $this->post(route('settings.figma.test'), ['team_id' => '456', 'token' => ' draft '])
             ->assertSessionHasNoErrors()->assertSessionHas('status', fn ($msg) => str_contains($msg, 'Salva Figma'));
-        Http::assertSent(fn ($r) => $r->url() === 'https://api.figma.com/v1/teams/456/projects' && $r->hasHeader('X-Figma-Token', 'draft'));
+        Http::assertSent(fn ($r) => $r->url() === 'https://api.figma.com/v2/teams/456/folders' && $r->hasHeader('X-Figma-Token', 'draft'));
         $this->assertEquals($saved, DB::table('figma_settings')->first());
         $this->post(route('settings.figma.test'))->assertSessionHasNoErrors();
-        Http::assertSent(fn ($r) => $r->url() === 'https://api.figma.com/v1/teams/123/projects' && $r->hasHeader('X-Figma-Token', 'saved'));
+        Http::assertSent(fn ($r) => $r->url() === 'https://api.figma.com/v2/teams/123/folders' && $r->hasHeader('X-Figma-Token', 'saved'));
     }
 
     public function test_figma_check_distinguishes_denied_team_without_exposing_response(): void
@@ -67,13 +67,13 @@ class FigmaIntegrationTest extends TestCase
     {
         Http::fake(['api.figma.com/*' => Http::response([
             'err' => 'Forbidden',
-            'message' => 'Invalid scope. Required projects:read. Other file_content:read.',
+            'message' => 'Invalid scope. Required folders:read. Other file_content:read.',
         ], 403)]);
         $this->actingAs($this->userWithRole('superadmin'))
             ->post(route('settings.figma.test'), ['team_id' => '123', 'token' => 'draft'])
             ->assertSessionHasErrors('figma_test');
         $message = session('errors')->first('figma_test');
-        $this->assertStringContainsString('projects:read', $message);
+        $this->assertStringContainsString('folders:read', $message);
         $this->assertStringNotContainsString('file_content:read', $message);
     }
 
@@ -82,23 +82,33 @@ class FigmaIntegrationTest extends TestCase
         $this->actingAs($this->userWithRole('superadmin'));
         $this->put(route('settings.figma.update'), ['team_id' => '123', 'token' => 'saved']);
         $denied = fn ($scopes) => Http::response([
-            'message' => "Invalid scope: $scopes. This endpoint requires the file_read or files:read or projects:read scope.",
+            'message' => "Invalid scope: $scopes. This endpoint requires the folders:read scope.",
         ], 403);
         Http::fake(fn ($r) => $denied($r->hasHeader('X-Figma-Token', 'saved')
-            ? 'current_user:read file_content:read file_metadata:read'
-            : 'current_user:read projects:read'));
+            ? 'current_user:read file_content:read file_metadata:read projects:read'
+            : 'current_user:read folders:read'));
         $this->post(route('settings.figma.test'))->assertSessionHasErrors('figma_test');
-        $this->assertStringContainsString('token salvato. Figma non elenca projects:read', session('errors')->first('figma_test'));
+        $this->assertStringContainsString('token salvato. Figma non elenca folders:read', session('errors')->first('figma_test'));
         $this->post(route('settings.figma.test'), ['token' => 'draft', 'team_id' => '123'])
             ->assertSessionHasErrors('figma_test');
         $this->assertStringContainsString('token appena inserito. Figma elenca un permesso', session('errors')->first('figma_test'));
     }
 
+    public function test_v2_test_does_not_report_success_for_a_missing_folders_list(): void
+    {
+        Http::fake(['api.figma.com/v2/teams/123/folders' => Http::response(['projects' => []])]);
+        $this->actingAs($this->userWithRole('superadmin'))
+            ->post(route('settings.figma.test'), ['team_id' => '123', 'token' => 'draft'])
+            ->assertSessionHasErrors('figma_test');
+        Http::assertSentCount(1);
+        $this->assertDatabaseCount('figma_settings', 0);
+    }
+
     public function test_admin_can_load_figma_projects_from_configured_team(): void
     {
         Http::fake([
-            'api.figma.com/v1/teams/123456789/projects' => Http::response([
-                'projects' => [['id' => 'project-1', 'name' => 'Sito LU3G']],
+            'api.figma.com/v2/teams/123456789/folders' => Http::response([
+                'folders' => [['id' => 'project-1', 'name' => 'Sito LU3G']],
             ]),
         ]);
 
@@ -122,7 +132,7 @@ class FigmaIntegrationTest extends TestCase
     public function test_admin_can_load_files_for_a_figma_project(): void
     {
         Http::fake([
-            'api.figma.com/v1/projects/project-1/files' => Http::response([
+            'api.figma.com/v2/folders/project-1/files' => Http::response([
                 'files' => [[
                     'key' => 'file-key',
                     'name' => 'Homepage',

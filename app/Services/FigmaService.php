@@ -20,23 +20,29 @@ class FigmaService
 
         $teamId = rawurlencode(trim($teamId));
 
-        $response = $this->client($settings, $token)
-            ->withoutRedirecting()
-            ->get("https://api.figma.com/v1/teams/{$teamId}/projects")
-            ->throw();
-        if (! $response->successful() || ! is_array($response->json('projects'))) {
-            throw new RuntimeException('Figma non ha restituito un elenco di progetti valido.');
-        }
-
-        return $response->json('projects');
+        // Keep the Centro project contract and the original Figma IDs.
+        return $this->listing($this->client($settings, $token), "teams/{$teamId}/folders", 'folders');
     }
 
     public function files(string $projectId): array
     {
-        return $this->client($this->settings())
-            ->get("https://api.figma.com/v1/projects/{$projectId}/files")
-            ->throw()
-            ->json('files', []);
+        $folderId = rawurlencode($projectId);
+
+        return $this->listing($this->client($this->settings()), "folders/{$folderId}/files", 'files');
+    }
+
+    private function listing(PendingRequest $client, string $path, string $key): array
+    {
+        $response = $client->withoutRedirecting()
+            ->get("https://api.figma.com/v2/{$path}")
+            ->throw();
+        $items = $response->json($key);
+
+        if (! $response->successful() || ! is_array($items) || ! array_is_list($items)) {
+            throw new RuntimeException('Figma non ha restituito un elenco valido.');
+        }
+
+        return $items;
     }
 
     public function file(string $fileKey): array
@@ -73,6 +79,7 @@ class FigmaService
             ->withHeaders(['X-Figma-Token' => filled($token) ? trim($token) : Crypt::decryptString($settings->encrypted_token)])
             ->connectTimeout(8)
             ->timeout(20)
-            ->retry(2, 250);
+            ->retry(2, 250, fn ($error) => ! ($error instanceof \Illuminate\Http\Client\RequestException)
+                || $error->response->serverError());
     }
 }

@@ -71,7 +71,7 @@ class FigmaIntegrationController extends Controller
 
         $note = $request->filled('token') ? ' Premi Salva Figma per usare il nuovo token.' : '';
 
-        return back()->with('status', "Connessione Figma riuscita. Progetti trovati: {$count}.".$note);
+        return back()->with('status', "Connessione Figma riuscita. Cartelle principali trovate: {$count}.".$note);
     }
 
     public function projects(Request $request, FigmaService $figma): JsonResponse
@@ -208,22 +208,22 @@ class FigmaIntegrationController extends Controller
         $message = is_string($message) ? strtolower($message) : '';
         $generic = 'Figma ha rifiutato i permessi del token senza indicare quale autorizzazione manca.';
 
-        // Figma lists granted scopes before the endpoint requirements.
+        // Never infer missing scopes from the list of granted ones.
         if (! preg_match('/invalid scope\b(.*?)this endpoint requires\b(.*)/s', $message, $parts)) {
-            return preg_match('/\brequired\s+projects:read\b/', $message)
-                ? 'Figma indica projects:read come requisito per leggere i progetti del team.'
+            return preg_match('/\brequired\s+folders:read\b/', $message)
+                ? 'Figma richiede folders:read per leggere le cartelle del team.'
                 : $generic;
         }
 
-        if (! str_contains($parts[2], 'projects:read') || ! preg_match('/\b[a-z_]+:read\b/', $parts[1])) {
+        if (! preg_match('/\bfolders:read\b/', $parts[2]) || ! preg_match('/\b[a-z_]+:read\b/', $parts[1])) {
             return $generic;
         }
 
-        if (preg_match('/\b(?:projects:read|files:read|file_read)\b/', $parts[1])) {
-            return 'Figma elenca un permesso di lettura compatibile ma ha rifiutato la richiesta. Non è confermato che manchi projects:read.';
+        if (preg_match('/\bfolders:read\b/', $parts[1])) {
+            return 'Figma elenca un permesso di lettura compatibile (folders:read) ma ha rifiutato la richiesta.';
         }
 
-        return 'Figma non elenca projects:read tra i permessi ricevuti. Verifica di aver copiato il token generato dopo aver selezionato Projects → Read.';
+        return 'Figma non elenca folders:read tra i permessi ricevuti. Verifica il permesso di lettura delle cartelle (Folders).';
     }
 
     private function friendlyError(Throwable $exception): string
@@ -243,7 +243,7 @@ class FigmaIntegrationController extends Controller
         }
 
         return match ($status) {
-            404 => 'Team o progetto Figma non trovato.',
+            404 => 'Team, cartella o file Figma non trovato.',
             429 => 'Figma ha temporaneamente limitato le richieste. Riprova tra poco.',
             default => $exception instanceof RequestException
                 ? 'Figma ha restituito un errore ('.$status.').'

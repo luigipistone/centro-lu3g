@@ -1823,7 +1823,7 @@ async function loadFigmaProjects() {
         const response = await window.axios.get(route('figma.projects'));
         figmaProjects.value = response.data.projects || [];
     } catch (error) {
-        figmaError.value = error.response?.data?.message || 'Impossibile caricare i progetti Figma.';
+        figmaError.value = error.response?.data?.message || 'Impossibile caricare le cartelle Figma.';
     } finally {
         figmaLoadingProjects.value = false;
     }
@@ -4608,11 +4608,11 @@ onUnmounted(() => {
                             <div v-if="isAdmin" class="space-y-4">
                                 <div class="grid gap-4 md:grid-cols-2">
                                     <div>
-                                        <label class="mb-2 block text-sm font-medium text-gray-700">Progetto Figma</label>
+                                        <label class="mb-2 block text-sm font-medium text-gray-700">Cartella Figma</label>
                                         <AppSelect
                                             v-model="projectForm.figma_project_id"
                                             :options="[
-                                                { value: '', label: figmaLoadingProjects ? 'Caricamento progetti...' : 'Seleziona progetto Figma' },
+                                                { value: '', label: figmaLoadingProjects ? 'Caricamento cartelle...' : 'Seleziona cartella Figma' },
                                                 ...figmaProjects.map((item) => ({ value: item.id, label: item.name })),
                                             ]"
                                             searchable

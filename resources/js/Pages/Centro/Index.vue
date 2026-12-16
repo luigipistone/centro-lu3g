@@ -6417,7 +6417,7 @@ function calendarDayStyle(sectionMonth, cell) {
                 <section v-else-if="settingsTab === 'figma'" class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
                     <form class="app-card" @submit.prevent="saveFigmaSettings">
                         <h3 class="section-title"><span class="section-icon"><PanelsTopLeft class="h-4 w-4" :stroke-width="1.7" /></span>Connessione Figma</h3>
-                        <p class="mt-2 text-sm text-gray-500">Collega il team Figma per selezionare automaticamente progetti e file nelle schede dei progetti Web.</p>
+                        <p class="mt-2 text-sm text-gray-500">Collega il team Figma per selezionare cartelle e file nelle schede dei progetti Web.</p>
                         <div class="mt-5 grid gap-5">
                             <div>
                                 <label class="block text-sm font-medium text-gray-700">Team ID</label>
@@ -6429,7 +6429,7 @@ function calendarDayStyle(sectionMonth, cell) {
                                 <label class="block text-sm font-medium text-gray-700">Personal Access Token</label>
                                 <input v-model="figmaSettingsForm.token" type="password" class="form-control" placeholder="Nuovo token Figma" autocomplete="new-password" />
                                 <p v-if="figmaSettingsForm.token_saved" class="mt-1 text-xs font-medium text-emerald-600">Token salvato e cifrato. Compila il campo solo per sostituirlo.</p>
-                                <p v-else class="mt-1 text-xs text-gray-500">Genera un token Figma con i permessi projects:read e file_content:read.</p>
+                                <p v-else class="mt-1 text-xs text-gray-500">Genera un token Figma con i permessi folders:read, file_metadata:read e file_content:read.</p>
                                 <p v-if="figmaSettingsForm.errors.token" class="mt-1 text-sm text-red-600">{{ figmaSettingsForm.errors.token }}</p>
                             </div>
                             <div
@@ -6453,7 +6453,7 @@ function calendarDayStyle(sectionMonth, cell) {
 
                     <div class="app-card">
                         <h3 class="section-title"><span class="section-icon"><RefreshCw class="h-4 w-4" :stroke-width="1.7" /></span>Verifica connessione</h3>
-                        <p class="mt-2 text-sm text-gray-500">{{ figmaSettingsForm.token.trim() ? 'Prova il nuovo token senza salvarlo.' : 'Usa il token salvato.' }} Il test verifica la lettura dei progetti del team.</p>
+                        <p class="mt-2 text-sm text-gray-500">{{ figmaSettingsForm.token.trim() ? 'Prova il nuovo token senza salvarlo.' : 'Usa il token salvato.' }} Il test verifica la lettura delle cartelle principali del team (folders:read).</p>
                         <p v-if="figmaTestForm.errors.figma_test" class="mt-4 rounded-[var(--radius-sm)] border border-red-100 bg-red-50 px-3 py-2 text-sm text-red-700">{{ figmaTestForm.errors.figma_test }}</p>
                         <button type="button" class="btn btn-outline mt-5" :disabled="figmaTestForm.processing || figmaSettingsForm.processing || (!figmaSettingsForm.token.trim() && !figmaSettingsForm.token_saved)" @click="testFigmaConnection">
                             <RefreshCw class="h-4 w-4" :class="{ 'animate-spin': figmaTestForm.processing }" :stroke-width="1.7" />
