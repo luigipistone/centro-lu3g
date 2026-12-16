@@ -507,9 +507,6 @@ const groups = computed(() => {
             </div>
 
             <div :class="['flex-1 overflow-y-auto pt-4', sidebarCollapsed ? 'px-2' : 'p-3']">
-                <button v-if="page.props.wrapped2026" type="button" class="nav-link mb-3 w-full" title="Wrapped 2026" aria-label="Wrapped 2026" @click="wrapped.open()">
-                    <Gift class="h-5 w-5 shrink-0" /><span v-if="!sidebarCollapsed">Wrapped 2026</span>
-                </button>
                 <div v-for="group in groups" :key="group.label" class="mb-5">
                     <button
                         v-if="group.collapsible && !sidebarCollapsed"
@@ -577,7 +574,12 @@ const groups = computed(() => {
                             </Link>
                         </div>
 
-                        <div class="flex items-center gap-2">
+                        <div class="flex items-center gap-1 sm:gap-2">
+                            <button v-if="page.props.wrapped2026" class="wrapped-launch" type="button"
+                                aria-label="Wrapped 2026" title="Wrapped 2026" aria-haspopup="dialog"
+                                @click="showingNavigationDropdown = false; wrapped.open()">
+                                <Gift aria-hidden="true" :size="20" />
+                            </button>
                             <button
                                 v-if="!seasonalThemeActive"
                                 type="button"
@@ -665,9 +667,6 @@ const groups = computed(() => {
                     class="relative z-30 max-h-[calc(100dvh-4rem)] overflow-y-auto border-t border-white/60 bg-white/95 backdrop-blur-2xl lg:hidden"
                 >
                     <div class="space-y-1 pb-3 pt-2">
-                        <button v-if="page.props.wrapped2026" type="button" class="nav-link w-full" @click="showingNavigationDropdown = false; wrapped.open()">
-                            <Gift class="h-5 w-5" /> Wrapped 2026
-                        </button>
                         <template v-for="group in groups" :key="group.label">
                             <button
                                 v-if="group.collapsible"
@@ -726,9 +725,17 @@ const groups = computed(() => {
                 </div>
             </nav>
 
-            <header class="relative z-[2000] overflow-visible border-b border-white/70 bg-white/72 backdrop-blur-xl" v-if="$slots.header">
-                <div class="relative z-[2001] min-w-0 overflow-visible px-4 py-6 sm:px-6 lg:px-8">
-                    <slot name="header" />
+            <header class="relative z-[2000] overflow-visible border-b border-white/70 bg-white/72 backdrop-blur-xl" v-if="$slots.header || page.props.wrapped2026" :class="{ 'hidden lg:block': !$slots.header }">
+                <div class="relative z-[2001] min-w-0 overflow-visible px-4 py-6 sm:px-6 lg:px-8"
+                    :class="{ 'lg:flex lg:items-center lg:gap-5': page.props.wrapped2026 }">
+                    <template v-if="page.props.wrapped2026">
+                        <div class="min-w-0 flex-1"><slot name="header" /></div>
+                        <button class="wrapped-launch hidden lg:inline-flex" type="button"
+                            aria-haspopup="dialog" @click="wrapped.open()">
+                            <Gift aria-hidden="true" :size="19" /> Wrapped 2026
+                        </button>
+                    </template>
+                    <slot v-else name="header" />
                 </div>
             </header>
 
@@ -763,3 +770,41 @@ const groups = computed(() => {
         </Teleport>
     </div>
 </template>
+
+<style scoped>
+.wrapped-launch {
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 40px;
+    padding: 0 16px;
+    border-radius: 999px;
+    border: 1px solid #ffe4a8;
+    background: linear-gradient(115deg, #ffe9ae, #ffc568);
+    color: #59172a;
+    box-shadow: inset 0 1px #fff9, 0 3px 12px #9c442326;
+    font-size: 14px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+nav .wrapped-launch {
+    display: inline-flex;
+    width: 40px;
+    padding: 0;
+}
+.wrapped-launch:hover { filter: brightness(1.06); }
+.wrapped-launch:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+@media (prefers-reduced-motion: no-preference) {
+    .wrapped-launch svg {
+        transform-origin: 50% 85%;
+        animation: gift-wiggle 5s ease-in-out infinite;
+    }
+}
+@keyframes gift-wiggle {
+    0%, 18%, 100% { transform: none; }
+    5% { transform: translateY(-3px) rotate(-13deg); }
+    10% { transform: translateY(-2px) rotate(11deg); }
+    14% { transform: rotate(-5deg); }
+}
+</style>
