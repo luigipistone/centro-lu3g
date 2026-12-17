@@ -11,7 +11,7 @@ const props = defineProps({
     site: String,
     figma: String,
     figmaKey: String,
-    folders: { type: Array, required: true },
+    folders: { type: Array, default: null },
     loadingFolders: Boolean,
 });
 defineEmits(['reload-folders']);
@@ -108,7 +108,7 @@ async function copy() {
                         @input="inputs[key] = $event.target.value" />
                 </div>
             </div>
-            <div class="space-y-3">
+            <div v-if="folders" class="space-y-3">
                 <button type="button" class="btn btn-outline" :aria-expanded="picking" @click="picking = !picking">
                     {{ picking ? 'Chiudi selezione' : 'Seleziona da Figma' }}
                 </button>

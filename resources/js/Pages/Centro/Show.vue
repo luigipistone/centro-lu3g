@@ -3842,7 +3842,7 @@ onUnmounted(() => {
             </div>
         </div>
 
-        <div v-if="wordpressProvisioningConfirmOpen" class="fixed inset-0 z-[7100] flex items-center justify-center bg-gray-950/20 px-4 py-6 backdrop-blur-[2px]" @click.self="wordpressProvisioningConfirmOpen = false">
+        <div v-if="isAdmin && wordpressProvisioningConfirmOpen" class="fixed inset-0 z-[7100] flex items-center justify-center bg-gray-950/20 px-4 py-6 backdrop-blur-[2px]" @click.self="wordpressProvisioningConfirmOpen = false">
             <div class="w-full max-w-md rounded-[var(--radius)] bg-white p-5 shadow-[0_24px_80px_rgba(15,23,42,0.24)]">
                 <div class="flex items-start justify-between gap-4">
                     <div>
@@ -4249,7 +4249,7 @@ onUnmounted(() => {
                         </div>
                     </section>
 
-                    <section v-if="isAdmin && isWebProject" class="surface rounded-md p-5">
+                    <section v-if="isWebProject && (isAdmin || wordpressProvisioning?.status === 'completed')" class="surface rounded-md p-5">
                         <div class="flex flex-wrap items-start justify-between gap-4">
                             <div class="flex min-w-0 items-start gap-3">
                                 <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--radius-sm)] bg-[hsl(var(--primary-app)/0.10)] text-[hsl(var(--primary-app))]">
@@ -4303,13 +4303,13 @@ onUnmounted(() => {
                                     :name="projectForm.name"
                                     :figma="projectForm.figma_url"
                                     :figma-key="projectForm.figma_file_key"
-                                    :folders="figmaProjects"
+                                    :folders="isAdmin ? figmaProjects : null"
                                     :loading-folders="figmaLoadingProjects"
                                     @reload-folders="loadFigmaProjects"
-                                    :site="isAdmin && isWebProject && wordpressProvisioning?.status === 'completed' ? wordpressProvisioning.site_url : ''"
+                                    :site="wordpressProvisioning?.status === 'completed' ? wordpressProvisioning.site_url : ''"
                                 />
                                 <button
-                                    v-if="wordpressProvisioning?.status !== 'completed'"
+                                    v-if="isAdmin && wordpressProvisioning?.status !== 'completed'"
                                     type="button"
                                     class="btn btn-primary"
                                     :disabled="!related.client || wordpressProvisioningActive()"
@@ -4335,7 +4335,7 @@ onUnmounted(() => {
                             {{ wordpressProvisioning.error_message || 'La procedura si è interrotta.' }}
                         </div>
 
-                        <details v-if="wordpressProvisioning?.log" class="mt-4 rounded-[var(--radius-sm)] border border-gray-100 bg-gray-50/70">
+                        <details v-if="isAdmin && wordpressProvisioning?.log" class="mt-4 rounded-[var(--radius-sm)] border border-gray-100 bg-gray-50/70">
                             <summary class="cursor-pointer px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-500">Dettagli procedura</summary>
                             <pre class="max-h-52 overflow-auto whitespace-pre-wrap border-t border-gray-100 px-4 py-3 text-xs leading-5 text-gray-600">{{ wordpressProvisioning.log }}</pre>
                         </details>

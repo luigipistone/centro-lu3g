@@ -49,6 +49,41 @@ class WordPressProvisioningTest extends TestCase
         Queue::assertNothingPushed();
     }
 
+    public function test_editor_only_receives_completed_site_without_provisioning_details(): void
+    {
+        $editor = $this->userWithRole('editor');
+        [$client, $project] = $this->projectWithClient($editor);
+        $this->actingAs($editor);
+        $url = '/projects/'.$project;
+        $this->get($url)->assertOk()->assertInertia(fn ($page) => $page->where('related.wordpressProvisioning', null));
+        DB::table('wordpress_provisionings')->insert([
+            'id' => Str::uuid(), 'client_id' => $client, 'project_id' => $project,
+            'folder_slug' => 'example', 'site_url' => 'https://example.test', 'status' => 'queued',
+            'log' => 'private', 'database_name' => 'private',
+        ]);
+        foreach (['queued', 'running', 'failed'] as $status) {
+            DB::table('wordpress_provisionings')->where('project_id', $project)->update(['status' => $status]);
+            $this->get($url)->assertInertia(fn ($page) => $page
+                ->where('related.wordpressProvisioning', null)->where('related.sitePrompt', null));
+        }
+        DB::table('wordpress_provisionings')->where('project_id', $project)->update(['status' => 'completed']);
+        $this->get($url)->assertInertia(fn ($page) => $page
+            ->where('related.wordpressProvisioning.site_url', 'https://example.test')
+            ->where('related.wordpressProvisioning.status', 'completed')
+            ->missing('related.wordpressProvisioning.credential_item_id')
+            ->missing('related.wordpressProvisioning.log')
+            ->missing('related.wordpressProvisioning.database_name')
+            ->where('related.sitePrompt', fn ($value) => filled($value)));
+        $this->get(route('projects.wordpress-provisioning.status', $project))->assertForbidden();
+
+        $credential = (string) Str::uuid();
+        DB::table('password_items')->insert(['id' => $credential, 'title' => 'example WordPress']);
+        DB::table('wordpress_provisionings')->where('project_id', $project)->update(['credential_item_id' => $credential]);
+        $this->get($url)->assertInertia(fn ($page) => $page->missing('related.wordpressProvisioning.credential_item_id'));
+        DB::table('password_items')->where('id', $credential)->update(['created_by' => $editor->id]);
+        $this->get($url)->assertInertia(fn ($page) => $page->where('related.wordpressProvisioning.credential_item_id', $credential));
+    }
+
     public function test_project_without_client_cannot_be_provisioned(): void
     {
         Queue::fake();

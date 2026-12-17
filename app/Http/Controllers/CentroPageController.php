@@ -3233,23 +3233,7 @@ class CentroPageController extends Controller
                 'taskServices' => DB::table('services')->where('active', true)->orderBy('name')->get(['id', 'name', 'color']),
                 'taskDependencyOptions' => $this->isGuest($request) ? collect() : $this->taskDependencyOptions(),
                 'followers' => DB::table('project_followers')->where('project_id', $id)->pluck('user_id'),
-                'sitePrompt' => $this->isGuest($request) ? null : file_get_contents(resource_path('prompts/prompt-start-sito.md')),
-                'wordpressProvisioning' => DB::table('wordpress_provisionings')
-                    ->where('project_id', $id)
-                    ->first([
-                        'id',
-                        'folder_slug',
-                        'site_url',
-                        'status',
-                        'current_step',
-                        'progress',
-                        'database_name',
-                        'credential_item_id',
-                        'log',
-                        'error_message',
-                        'started_at',
-                        'completed_at',
-                    ]),
+                ...$this->projectWordPressData($request, $id),
             ],
             'tasks' => [
                 'taskHolidayRanges' => app(AttendanceService::class)->holidayRanges(now()->subYear()->toDateString(), now()->addYears(5)->toDateString()),
@@ -6297,6 +6281,37 @@ class CentroPageController extends Controller
 
             return $item;
         });
+    }
+
+    private function projectWordPressData(Request $request, string $projectId): array
+    {
+        $role = $this->currentUserRole($request);
+        $admin = in_array($role, ['admin', 'superadmin'], true);
+        $columns = ['folder_slug', 'site_url', 'status', 'credential_item_id'];
+        if ($admin) {
+            $columns = array_merge($columns, [
+                'id', 'current_step', 'progress', 'database_name', 'log', 'error_message', 'started_at', 'completed_at',
+            ]);
+        }
+
+        $site = DB::table('wordpress_provisionings')
+            ->where('project_id', $projectId)
+            ->when(! $admin, fn ($query) => $query->where('status', 'completed'))
+            ->first($columns);
+
+        if (! $admin && $site) {
+            $canRead = $site->credential_item_id
+                && app(RolePermissionService::class)->allows($role, 'passwords.view')
+                && $this->passwordItemsQuery($request)->where('password_items.id', $site->credential_item_id)->exists();
+            if (! $canRead) {
+                unset($site->credential_item_id, $site->folder_slug);
+            }
+        }
+
+        return [
+            'wordpressProvisioning' => $site,
+            'sitePrompt' => ($admin || $site) ? file_get_contents(resource_path('prompts/prompt-start-sito.md')) : null,
+        ];
     }
 
     public function sharedClientSites(Request $request): Collection
