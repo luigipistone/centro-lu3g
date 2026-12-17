@@ -1,0 +1,99 @@
+<script setup>
+import { computed, nextTick, ref, watch } from 'vue';
+import { Copy, ExternalLink, Sparkles, X } from '@lucide/vue';
+import Modal from '@/Components/Modal.vue';
+import { compilePrompt, suggestPrefix } from '@/utils/projectPrompt';
+
+const props = defineProps({
+    model: { type: String, required: true },
+    name: { type: String, default: '' },
+    site: String,
+    figma: String,
+});
+const visible = ref(false);
+const inputs = ref({});
+const languages = ref([]);
+const other = ref('');
+const expanded = ref(false);
+const preview = ref(null);
+const message = ref('');
+const options = ['Italiano', 'Inglese', 'Francese', 'Tedesco', 'Spagnolo'];
+const labels = {
+    NOMEPROGETTO: 'Nome progetto',
+    SITOTESTINGDIPROVA: 'Sito di prova',
+    LINKFIGMA: 'Link Figma',
+    PREFISSO: 'Prefisso classi e variabili',
+};
+const values = computed(() => ({
+    NOMEPROGETTO: props.name,
+    SITOTESTINGDIPROVA: props.site || '',
+    LINKFIGMA: props.figma || '',
+    PREFISSO: suggestPrefix(props.name),
+    ...inputs.value,
+    LINGUE: [...languages.value, other.value.trim()].filter(Boolean).join(', '),
+}));
+const result = computed(() => compilePrompt(props.model, values.value));
+watch(result, () => { message.value = ''; });
+
+async function copy() {
+    if (result.value.missing.length) return;
+    try {
+        await navigator.clipboard.writeText(result.value.text);
+        message.value = 'Copiato. Incolla il prompt nella nuova chat di Claude.';
+    } catch {
+        expanded.value = true;
+        await nextTick();
+        preview.value?.select();
+        message.value = 'Copia il testo selezionato con Ctrl+C o ⌘C.';
+    }
+}
+</script>
+
+<template>
+    <button type="button" class="btn btn-outline" @click="visible = true; message = ''">
+        <Sparkles class="h-4 w-4" /> Prompt per Claude
+    </button>
+    <Modal :show="visible" max-width="2xl" @close="visible = false">
+        <form class="space-y-5 p-5 sm:p-7" @submit.prevent="copy">
+            <div class="flex items-start justify-between gap-3">
+                <div>
+                    <h2 class="text-xl font-semibold text-gray-900">Avvio sito · Claude</h2>
+                    <p class="mt-1 text-sm text-gray-500">Le modifiche qui valgono solo per il prompt.</p>
+                </div>
+                <button type="button" aria-label="Chiudi" class="p-1 text-gray-500" @click="visible = false"><X class="h-5 w-5" /></button>
+            </div>
+            <div class="grid gap-4 sm:grid-cols-2">
+                <label v-for="(label, key) in labels" :key="key" class="min-w-0 text-sm font-medium text-gray-700">
+                    {{ label }}
+                    <span v-if="key === 'PREFISSO' && !Object.hasOwn(inputs, key) && values[key]" class="text-xs font-normal text-gray-500">· suggerito</span>
+                    <input :value="values[key]" :type="['LINKFIGMA','SITOTESTINGDIPROVA'].includes(key) ? 'url' : 'text'"
+                        class="form-control mt-1 w-full" required :placeholder="key === 'PREFISSO' ? 'Es. abc' : 'Da compilare'"
+                        @input="inputs[key] = $event.target.value" />
+                </label>
+            </div>
+            <fieldset>
+                <legend class="mb-2 text-sm font-medium text-gray-700">Lingue del sito</legend>
+                <div class="flex flex-wrap gap-2">
+                    <button v-for="language in options" :key="language" type="button" :aria-pressed="languages.includes(language)"
+                        class="btn !px-3 !py-1.5 !text-sm" :class="languages.includes(language) ? 'btn-primary' : 'btn-outline'"
+                        @click="languages = languages.includes(language) ? languages.filter(item => item !== language) : [...languages, language]">
+                        {{ language }}
+                    </button>
+                </div>
+                <input v-model="other" class="form-control mt-3 w-full" aria-label="Altre lingue" placeholder="Altre lingue, separate da virgole" />
+            </fieldset>
+            <button type="button" class="text-sm font-semibold text-[hsl(var(--primary-app))]" :aria-expanded="expanded" @click="expanded = !expanded">
+                {{ expanded ? 'Nascondi anteprima' : 'Mostra anteprima' }}
+            </button>
+            <textarea v-if="expanded" ref="preview" :value="result.text" aria-label="Prompt compilato" class="form-control w-full" rows="8" readonly />
+            <p v-if="result.missing.length" class="text-sm text-gray-500" role="status">
+                Da completare · {{ result.missing.map(key => labels[key] || 'Lingue').join(', ') }}
+            </p>
+            <p v-if="message" role="status" class="text-sm text-gray-600">{{ message }}</p>
+            <div class="flex flex-wrap justify-end gap-2">
+                <button type="submit" class="btn btn-primary" :disabled="!!result.missing.length"><Copy class="h-4 w-4" /> Copia prompt</button>
+                <a class="btn btn-outline" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">Apri Claude <ExternalLink class="h-4 w-4" /></a>
+            </div>
+        </form>
+    </Modal>
+</template>

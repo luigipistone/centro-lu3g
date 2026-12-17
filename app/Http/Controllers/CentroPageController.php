@@ -3233,6 +3233,7 @@ class CentroPageController extends Controller
                 'taskServices' => DB::table('services')->where('active', true)->orderBy('name')->get(['id', 'name', 'color']),
                 'taskDependencyOptions' => $this->isGuest($request) ? collect() : $this->taskDependencyOptions(),
                 'followers' => DB::table('project_followers')->where('project_id', $id)->pluck('user_id'),
+                'sitePrompt' => $this->isGuest($request) ? null : file_get_contents(resource_path('prompts/prompt-start-sito.md')),
                 'wordpressProvisioning' => DB::table('wordpress_provisionings')
                     ->where('project_id', $id)
                     ->first([

@@ -1,4 +1,5 @@
 <script setup>
+import ProjectClaudePrompt from '@/Components/ProjectClaudePrompt.vue';
 import { matchesSearch } from '@/utils/search';
 import SyncedMeetingDetails from '@/Components/SyncedMeetingDetails.vue';
 import { clientOptions } from '@/utils/clientOptions';
@@ -703,6 +704,7 @@ const projectFileDragActive = ref(false);
 const projectMessageForm = useForm({ content: '' });
 const projectFileForm = useForm({ file: null, kind: 'file' });
 const wordpressProvisioning = ref(props.related.wordpressProvisioning || null);
+
 const wordpressProvisioningConfirmOpen = ref(false);
 const wordpressProvisioningStarting = ref(false);
 const wordpressProvisioningError = ref('');
@@ -3788,8 +3790,16 @@ onUnmounted(() => {
                         </div>
                     </Teleport>
                 </div>
-                <div v-else-if="section === 'projects' && canDeleteProject" class="flex flex-wrap justify-end gap-2">
-                    <button type="button" class="btn btn-danger" @click="deleteProjectFromDetail">
+                <div v-else-if="section === 'projects'" class="flex flex-wrap justify-end gap-2">
+                    <ProjectClaudePrompt
+                        v-if="related.sitePrompt"
+                        :key="record.id"
+                        :model="related.sitePrompt"
+                        :name="projectForm.name"
+                        :figma="isWebProject ? projectForm.figma_url : ''"
+                        :site="isAdmin && isWebProject && wordpressProvisioning?.status === 'completed' ? wordpressProvisioning.site_url : ''"
+                    />
+                    <button v-if="canDeleteProject" type="button" class="btn btn-danger" @click="deleteProjectFromDetail">
                         <Trash2 class="h-4 w-4" :stroke-width="1.7" />
                         Elimina
                     </button>
