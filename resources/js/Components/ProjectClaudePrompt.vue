@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue';
 import { Copy, ExternalLink, Sparkles, X } from '@lucide/vue';
+import AppSelect from '@/Components/AppSelect.vue';
 import Modal from '@/Components/Modal.vue';
 import { compilePrompt, suggestPrefix, projectFigmaLink, languageCodes } from '@/utils/projectPrompt';
 
@@ -10,7 +11,38 @@ const props = defineProps({
     site: String,
     figma: String,
     figmaKey: String,
+    folders: { type: Array, required: true },
+    loadingFolders: Boolean,
 });
+defineEmits(['reload-folders']);
+const picking = ref(false);
+const folder = ref('');
+const files = ref([]);
+const loadingFiles = ref(false);
+const fileError = ref('');
+
+async function loadFiles(id) {
+    folder.value = id;
+    files.value = [];
+    fileError.value = '';
+    if (!id) return;
+    loadingFiles.value = true;
+    try {
+        const response = await window.axios.get(route('figma.project-files', id));
+        files.value = response.data.files || [];
+    } catch {
+        fileError.value = 'Impossibile caricare i file Figma.';
+    } finally {
+        loadingFiles.value = false;
+    }
+}
+
+function chooseFile(key) {
+    if (!key) return;
+    inputs.value.LINKFIGMA = projectFigmaLink('', key);
+    picking.value = false;
+}
+
 const visible = ref(false);
 const inputs = ref({});
 const languages = ref([]);
@@ -75,6 +107,33 @@ async function copy() {
                         class="form-control mt-1 w-full" required :placeholder="key === 'PREFISSO' ? 'Es. abc' : 'Da compilare'"
                         @input="inputs[key] = $event.target.value" />
                 </div>
+            </div>
+            <div class="space-y-3">
+                <button type="button" class="btn btn-outline" :aria-expanded="picking" @click="picking = !picking">
+                    {{ picking ? 'Chiudi selezione' : 'Seleziona da Figma' }}
+                </button>
+                <template v-if="picking">
+                    <p v-if="loadingFolders" role="status">Caricamento cartelle…</p>
+                    <div v-else-if="!folders.length" class="text-sm text-gray-600">
+                        Nessuna cartella disponibile.
+                        <button type="button" class="font-semibold underline" @click="$emit('reload-folders')">Riprova</button>
+                    </div>
+                    <div v-else class="grid gap-3 sm:grid-cols-2">
+                        <AppSelect searchable aria-label="Cartella Figma" placeholder="Seleziona cartella Figma"
+                            :model-value="folder" :disabled="loadingFiles"
+                            :options="folders.map(item => ({ value: item.id, label: item.name }))"
+                            @update:model-value="loadFiles" />
+                        <AppSelect searchable aria-label="File Figma" :model-value="''"
+                            :placeholder="loadingFiles ? 'Caricamento file…' : folder && !files.length ? 'Nessun file disponibile' : 'Seleziona file Figma'"
+                            :disabled="loadingFiles || !files.length"
+                            :options="files.map(item => ({ value: item.key, label: item.name }))"
+                            @update:model-value="chooseFile" />
+                    </div>
+                    <p v-if="fileError" role="alert" class="text-sm text-red-600">
+                        {{ fileError }}
+                        <button type="button" class="underline" @click="loadFiles(folder)">Riprova</button>
+                    </p>
+                </template>
             </div>
             <fieldset>
                 <legend class="mb-2 text-sm font-medium text-gray-700">Lingue del sito</legend>

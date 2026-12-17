@@ -4303,6 +4303,9 @@ onUnmounted(() => {
                                     :name="projectForm.name"
                                     :figma="projectForm.figma_url"
                                     :figma-key="projectForm.figma_file_key"
+                                    :folders="figmaProjects"
+                                    :loading-folders="figmaLoadingProjects"
+                                    @reload-folders="loadFigmaProjects"
                                     :site="isAdmin && isWebProject && wordpressProvisioning?.status === 'completed' ? wordpressProvisioning.site_url : ''"
                                 />
                                 <button
