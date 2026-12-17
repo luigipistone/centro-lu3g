@@ -55,6 +55,20 @@ class DriveAttachmentController extends Controller
     public function index(Request $request, string $id, GoogleDriveStorage $drive)
     {
         $key = $this->access($request, $id);
+        if ($key === 'project_id' && $request->boolean('prompt_links')) {
+            $files = DB::table('drive_attachments')
+                ->where('project_id', $id)
+                ->where('drive_id', $drive->root())
+                ->latest()
+                ->get(['name', 'file_id'])
+                ->map(fn ($file) => [
+                    'name' => $file->name,
+                    'url' => 'https://drive.google.com/open?id='.rawurlencode($file->file_id),
+                ]);
+
+            return response()->json(['files' => $files])->header('Cache-Control', 'private, no-store');
+        }
+
         $role = DB::table('user_roles')->where('user_id', $request->user()->id)->value('role') ?: 'guest';
 
         return response()->json([

@@ -42,6 +42,27 @@ class DriveAttachmentsTest extends TestCase
         ]);
     }
 
+    public function test_prompt_links_are_limited_to_the_project_and_current_drive(): void
+    {
+        $this->fakeDrive();
+        $this->actingAsWorkflowAdmin(User::factory()->create());
+        $project = (string) Str::uuid();
+        $other = (string) Str::uuid();
+        foreach ([$project, $other] as $id) {
+            DB::table('projects')->insert(['id' => $id, 'name' => 'Project', 'status' => 'active']);
+        }
+        $url = "/projects/{$project}/drive-attachments";
+        $this->postJson($url, ['file' => UploadedFile::fake()->createWithContent('testi.txt', 'hello'), 'folder' => 'folder'])->assertCreated();
+        $this->getJson($url)->assertJsonMissingPath('files.0.url');
+        $this->getJson($url.'?prompt_links=1')->assertExactJson(['files' => [
+            ['name' => 'testi.txt', 'url' => 'https://drive.google.com/open?id=remote-file'],
+        ]]);
+        $this->getJson("/projects/{$other}/drive-attachments?prompt_links=1")->assertJsonCount(0, 'files');
+        config(['google-drive.shared_drive_id' => 'different']);
+        $this->getJson($url.'?prompt_links=1')->assertJsonCount(0, 'files');
+        $this->actingAs(User::factory()->create())->getJson($url.'?prompt_links=1')->assertForbidden();
+    }
+
     public function test_automatic_destination_uses_task_client_or_project_client_and_current_year(): void
     {
         $this->actingAsWorkflowAdmin(User::factory()->create());

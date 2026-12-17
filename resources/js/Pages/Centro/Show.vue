@@ -4300,6 +4300,7 @@ onUnmounted(() => {
                                     v-if="related.sitePrompt"
                                     :key="record.id"
                                     :model="related.sitePrompt"
+                                    :project-files="related.files || []"
                                     :name="projectForm.name"
                                     :figma="projectForm.figma_url"
                                     :figma-key="projectForm.figma_file_key"

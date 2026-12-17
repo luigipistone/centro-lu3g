@@ -3,7 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { Copy, ExternalLink, Sparkles, X } from '@lucide/vue';
 import AppSelect from '@/Components/AppSelect.vue';
 import Modal from '@/Components/Modal.vue';
-import { compilePrompt, suggestPrefix, projectFigmaLink, languageCodes } from '@/utils/projectPrompt';
+import { compilePrompt, suggestPrefix, projectFigmaLink, languageCodes, withTextDocument } from '@/utils/projectPrompt';
 
 const props = defineProps({
     model: { type: String, required: true },
@@ -13,6 +13,7 @@ const props = defineProps({
     figmaKey: String,
     folders: { type: Array, default: null },
     loadingFolders: Boolean,
+    projectFiles: { type: Array, required: true },
     projectId: { type: String, required: true },
     hasFolder: Boolean,
 });
@@ -75,7 +76,46 @@ const values = computed(() => ({
     ...inputs.value,
     LINGUE: languageCodes(languages.value, other.value),
 }));
-const result = computed(() => compilePrompt(props.model, values.value));
+const includeDocument = ref(false);
+const documentLink = ref('');
+const driveFiles = ref([]);
+const loadingDocuments = ref(false);
+const documentError = ref(false);
+const documentOptions = computed(() => [
+    ...driveFiles.value.map(file => ({ value: file.url, label: file.name + ' · Drive' })),
+    ...props.projectFiles.map(file => ({
+        value: route('projects.files.download', [props.projectId, file.id]),
+        label: file.original_name + ' · Centro',
+    })),
+]);
+
+async function loadDocuments() {
+    if (loadingDocuments.value) return;
+    loadingDocuments.value = true;
+    documentError.value = false;
+    driveFiles.value = [];
+    try {
+        const { data } = await window.axios.get(route('projects.drive.index', props.projectId), {
+            params: { prompt_links: 1 },
+        });
+        driveFiles.value = data.files;
+    } catch {
+        documentError.value = true;
+    } finally {
+        loadingDocuments.value = false;
+    }
+}
+
+function toggleDocument() {
+    includeDocument.value = !includeDocument.value;
+    documentLink.value = '';
+    if (includeDocument.value) loadDocuments();
+}
+
+const result = computed(() => {
+    const prompt = compilePrompt(props.model, values.value);
+    return includeDocument.value ? withTextDocument(prompt, documentLink.value) : prompt;
+});
 watch(result, () => { message.value = ''; });
 
 async function copy() {
@@ -145,6 +185,25 @@ async function copy() {
                     </p>
                 </template>
             </div>
+            <div class="space-y-2">
+                <button type="button" class="btn btn-outline" :aria-expanded="includeDocument" @click="toggleDocument">
+                    {{ includeDocument ? 'Rimuovi documento dal prompt' : 'Aggiungi documento testi' }}
+                </button>
+                <template v-if="includeDocument">
+                    <AppSelect v-if="documentOptions.length" searchable aria-label="File del progetto"
+                        placeholder="Scegli dai file del progetto" :options="documentOptions"
+                        :model-value="documentLink" @update:model-value="documentLink = $event" />
+                    <p v-if="loadingDocuments" role="status">Caricamento file Drive…</p>
+                    <p v-else-if="documentError" role="alert" class="text-sm text-gray-600">
+                        File Drive non disponibili.
+                        <button type="button" class="underline" @click="loadDocuments">Riprova</button>
+                    </p>
+                    <p v-else-if="!documentOptions.length" class="text-sm text-gray-500">Nessun file nel progetto. Puoi incollare il link.</p>
+                    <input v-model="documentLink" class="form-control w-full" type="url" required
+                        aria-label="Link documento testi" placeholder="Oppure incolla il link al documento" />
+                    <p class="text-xs text-gray-500">Claude deve avere accesso al documento. I file interni richiedono l’accesso al Centro.</p>
+                </template>
+            </div>
             <fieldset>
                 <legend class="mb-2 text-sm font-medium text-gray-700">Lingue del sito</legend>
                 <div class="flex flex-wrap gap-2">
@@ -161,7 +220,7 @@ async function copy() {
             </button>
             <textarea v-if="expanded" ref="preview" :value="result.text" aria-label="Prompt compilato" class="form-control w-full" rows="8" readonly />
             <p v-if="result.missing.length" class="text-sm text-gray-500" role="status">
-                Da completare · {{ result.missing.map(key => labels[key] || 'Lingue').join(', ') }}
+                Da completare · {{ result.missing.map(key => key === 'TESTI' ? 'Link documento testi (HTTPS)' : labels[key] || 'Lingue').join(', ') }}
             </p>
             <p v-if="message" role="status" class="text-sm text-gray-600">{{ message }}</p>
             <div class="flex flex-wrap justify-end gap-2">
