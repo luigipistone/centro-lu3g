@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { compilePrompt, suggestPrefix } from '../../resources/js/utils/projectPrompt.js';
+import { compilePrompt, suggestPrefix, projectFigmaLink, languageCodes } from '../../resources/js/utils/projectPrompt.js';
 
 const template = readFileSync(new URL('../../resources/prompts/prompt-start-sito.md', import.meta.url), 'utf8');
 
@@ -24,4 +24,17 @@ test('prefisso suggerito dal nome del progetto', () => {
     assert.equal(suggestPrefix('Prova Web'), 'pw');
     assert.equal(suggestPrefix('Èsempio'), 'esem');
     assert.equal(suggestPrefix('123'), 'p123');
+});
+
+test('usa il link esatto del progetto o la chiave del file Figma', () => {
+    const url = 'https://www.figma.com/design/abc?node-id=1-2';
+    assert.equal(projectFigmaLink(url, 'abc'), url);
+    assert.equal(projectFigmaLink('', 'abc'), 'https://www.figma.com/design/abc');
+    assert.equal(projectFigmaLink(), '');
+});
+
+test('codici lingua maiuscoli senza duplicati', () => {
+    assert.equal(languageCodes(['IT', 'EN'], 'pt, it, NL'), 'IT, EN, PT, NL');
+    assert.equal(languageCodes([], 'fr'), 'FR');
+    assert.equal(languageCodes(['IT'], 'inglese'), '');
 });

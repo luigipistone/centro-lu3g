@@ -18,3 +18,13 @@ export function compilePrompt(template, fields) {
     });
     return { text, missing: [...missing] };
 }
+
+export function projectFigmaLink(url, key) {
+    return url?.trim() || (key ? 'https://www.figma.com/design/' + encodeURIComponent(key) : '');
+}
+
+export function languageCodes(selected, extra) {
+    const codes = extra.split(',').map(code => code.trim().toUpperCase()).filter(Boolean);
+    if (codes.some(code => !/^[A-Z]{2}$/.test(code))) return '';
+    return [...new Set([...selected, ...codes])].join(', ');
+}

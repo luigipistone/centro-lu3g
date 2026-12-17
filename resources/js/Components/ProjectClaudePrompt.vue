@@ -2,13 +2,14 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { Copy, ExternalLink, Sparkles, X } from '@lucide/vue';
 import Modal from '@/Components/Modal.vue';
-import { compilePrompt, suggestPrefix } from '@/utils/projectPrompt';
+import { compilePrompt, suggestPrefix, projectFigmaLink, languageCodes } from '@/utils/projectPrompt';
 
 const props = defineProps({
     model: { type: String, required: true },
     name: { type: String, default: '' },
     site: String,
     figma: String,
+    figmaKey: String,
 });
 const visible = ref(false);
 const inputs = ref({});
@@ -17,7 +18,8 @@ const other = ref('');
 const expanded = ref(false);
 const preview = ref(null);
 const message = ref('');
-const options = ['Italiano', 'Inglese', 'Francese', 'Tedesco', 'Spagnolo'];
+const options = { IT: 'Italiano', EN: 'Inglese', FR: 'Francese', DE: 'Tedesco', ES: 'Spagnolo' };
+const linkedFigma = computed(() => projectFigmaLink(props.figma, props.figmaKey));
 const labels = {
     NOMEPROGETTO: 'Nome progetto',
     SITOTESTINGDIPROVA: 'Sito di prova',
@@ -27,10 +29,10 @@ const labels = {
 const values = computed(() => ({
     NOMEPROGETTO: props.name,
     SITOTESTINGDIPROVA: props.site || '',
-    LINKFIGMA: props.figma || '',
+    LINKFIGMA: linkedFigma.value,
     PREFISSO: suggestPrefix(props.name),
     ...inputs.value,
-    LINGUE: [...languages.value, other.value.trim()].filter(Boolean).join(', '),
+    LINGUE: languageCodes(languages.value, other.value),
 }));
 const result = computed(() => compilePrompt(props.model, values.value));
 watch(result, () => { message.value = ''; });
@@ -63,24 +65,27 @@ async function copy() {
                 <button type="button" aria-label="Chiudi" class="p-1 text-gray-500" @click="visible = false"><X class="h-5 w-5" /></button>
             </div>
             <div class="grid gap-4 sm:grid-cols-2">
-                <label v-for="(label, key) in labels" :key="key" class="min-w-0 text-sm font-medium text-gray-700">
-                    {{ label }}
+                <div v-for="(label, key) in labels" :key="key" class="min-w-0 text-sm font-medium text-gray-700">
+                    <label :for="'prompt-' + key">{{ label }}</label>
+                    <button v-if="key === 'LINKFIGMA' && linkedFigma" type="button"
+                        class="ml-2 text-xs font-semibold text-[hsl(var(--primary-app))] hover:underline"
+                        @click="delete inputs.LINKFIGMA">Usa link del progetto</button>
                     <span v-if="key === 'PREFISSO' && !Object.hasOwn(inputs, key) && values[key]" class="text-xs font-normal text-gray-500">· suggerito</span>
-                    <input :value="values[key]" :type="['LINKFIGMA','SITOTESTINGDIPROVA'].includes(key) ? 'url' : 'text'"
+                    <input :id="'prompt-' + key" :value="values[key]" :type="['LINKFIGMA','SITOTESTINGDIPROVA'].includes(key) ? 'url' : 'text'"
                         class="form-control mt-1 w-full" required :placeholder="key === 'PREFISSO' ? 'Es. abc' : 'Da compilare'"
                         @input="inputs[key] = $event.target.value" />
-                </label>
+                </div>
             </div>
             <fieldset>
                 <legend class="mb-2 text-sm font-medium text-gray-700">Lingue del sito</legend>
                 <div class="flex flex-wrap gap-2">
-                    <button v-for="language in options" :key="language" type="button" :aria-pressed="languages.includes(language)"
+                    <button v-for="(name, language) in options" :title="name" :key="language" type="button" :aria-pressed="languages.includes(language)"
                         class="btn !px-3 !py-1.5 !text-sm" :class="languages.includes(language) ? 'btn-primary' : 'btn-outline'"
                         @click="languages = languages.includes(language) ? languages.filter(item => item !== language) : [...languages, language]">
-                        {{ language }}
+                        {{ language }} · {{ name }}
                     </button>
                 </div>
-                <input v-model="other" class="form-control mt-3 w-full" aria-label="Altre lingue" placeholder="Altre lingue, separate da virgole" />
+                <input v-model="other" class="form-control mt-3 w-full" aria-label="Altre lingue" placeholder="Altri codici, es. PT, NL" pattern="[a-zA-Z]{2}(\s*,\s*[a-zA-Z]{2})*" title="Usa codici di due lettere separati da virgole" />
             </fieldset>
             <button type="button" class="text-sm font-semibold text-[hsl(var(--primary-app))]" :aria-expanded="expanded" @click="expanded = !expanded">
                 {{ expanded ? 'Nascondi anteprima' : 'Mostra anteprima' }}

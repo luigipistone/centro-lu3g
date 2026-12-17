@@ -4301,7 +4301,8 @@ onUnmounted(() => {
                                     :key="record.id"
                                     :model="related.sitePrompt"
                                     :name="projectForm.name"
-                                    :figma="isWebProject ? projectForm.figma_url : ''"
+                                    :figma="projectForm.figma_url"
+                                    :figma-key="projectForm.figma_file_key"
                                     :site="isAdmin && isWebProject && wordpressProvisioning?.status === 'completed' ? wordpressProvisioning.site_url : ''"
                                 />
                                 <button
