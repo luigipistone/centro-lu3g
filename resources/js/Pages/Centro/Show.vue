@@ -3737,7 +3737,7 @@ onUnmounted(() => {
 
     <AuthenticatedLayout>
         <template #header>
-            <div class="flex flex-wrap items-start justify-between gap-4">
+            <div class="flex flex-wrap items-start justify-between gap-4" :class="{ 'lg:flex-nowrap': section === 'projects' }">
                 <div class="min-w-0 max-w-full">
                     <Link
                         :href="backHref()"
@@ -3790,16 +3790,8 @@ onUnmounted(() => {
                         </div>
                     </Teleport>
                 </div>
-                <div v-else-if="section === 'projects'" class="flex flex-wrap justify-end gap-2">
-                    <ProjectClaudePrompt
-                        v-if="related.sitePrompt"
-                        :key="record.id"
-                        :model="related.sitePrompt"
-                        :name="projectForm.name"
-                        :figma="isWebProject ? projectForm.figma_url : ''"
-                        :site="isAdmin && isWebProject && wordpressProvisioning?.status === 'completed' ? wordpressProvisioning.site_url : ''"
-                    />
-                    <button v-if="canDeleteProject" type="button" class="btn btn-danger" @click="deleteProjectFromDetail">
+                <div v-else-if="section === 'projects' && canDeleteProject" class="shrink-0 self-center">
+                    <button type="button" class="btn btn-danger" @click="deleteProjectFromDetail">
                         <Trash2 class="h-4 w-4" :stroke-width="1.7" />
                         Elimina
                     </button>
@@ -4304,6 +4296,14 @@ onUnmounted(() => {
                                     <KeyRound class="h-4 w-4" :stroke-width="1.7" />
                                     Credenziali
                                 </Link>
+                                <ProjectClaudePrompt
+                                    v-if="related.sitePrompt"
+                                    :key="record.id"
+                                    :model="related.sitePrompt"
+                                    :name="projectForm.name"
+                                    :figma="isWebProject ? projectForm.figma_url : ''"
+                                    :site="isAdmin && isWebProject && wordpressProvisioning?.status === 'completed' ? wordpressProvisioning.site_url : ''"
+                                />
                                 <button
                                     v-if="wordpressProvisioning?.status !== 'completed'"
                                     type="button"
