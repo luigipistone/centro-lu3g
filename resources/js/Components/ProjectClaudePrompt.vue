@@ -13,6 +13,8 @@ const props = defineProps({
     figmaKey: String,
     folders: { type: Array, default: null },
     loadingFolders: Boolean,
+    projectId: { type: String, required: true },
+    hasFolder: Boolean,
 });
 defineEmits(['reload-folders']);
 const picking = ref(false);
@@ -21,6 +23,13 @@ const files = ref([]);
 const loadingFiles = ref(false);
 const fileError = ref('');
 
+function togglePicker() {
+    picking.value = !picking.value;
+    if (picking.value && !props.folders && props.hasFolder && !loadingFiles.value) {
+        loadFiles(props.projectId);
+    }
+}
+
 async function loadFiles(id) {
     folder.value = id;
     files.value = [];
@@ -28,7 +37,7 @@ async function loadFiles(id) {
     if (!id) return;
     loadingFiles.value = true;
     try {
-        const response = await window.axios.get(route('figma.project-files', id));
+        const response = await window.axios.get(route(props.folders ? 'figma.project-files' : 'projects.prompt-figma-files', id));
         files.value = response.data.files || [];
     } catch {
         fileError.value = 'Impossibile caricare i file Figma.';
@@ -108,18 +117,19 @@ async function copy() {
                         @input="inputs[key] = $event.target.value" />
                 </div>
             </div>
-            <div v-if="folders" class="space-y-3">
-                <button type="button" class="btn btn-outline" :aria-expanded="picking" @click="picking = !picking">
+            <div class="space-y-3">
+                <button type="button" class="btn btn-outline" :aria-expanded="picking" @click="togglePicker">
                     {{ picking ? 'Chiudi selezione' : 'Seleziona da Figma' }}
                 </button>
                 <template v-if="picking">
-                    <p v-if="loadingFolders" role="status">Caricamento cartelle…</p>
-                    <div v-else-if="!folders.length" class="text-sm text-gray-600">
+                    <p v-if="!folders && !hasFolder" class="text-sm text-gray-500">Nessuna cartella Figma collegata. Incolla il link nel campo sopra.</p>
+                    <p v-else-if="loadingFolders" role="status">Caricamento cartelle…</p>
+                    <div v-else-if="folders && !folders.length" class="text-sm text-gray-600">
                         Nessuna cartella disponibile.
                         <button type="button" class="font-semibold underline" @click="$emit('reload-folders')">Riprova</button>
                     </div>
-                    <div v-else class="grid gap-3 sm:grid-cols-2">
-                        <AppSelect searchable aria-label="Cartella Figma" placeholder="Seleziona cartella Figma"
+                    <div v-else class="grid gap-3" :class="{ 'sm:grid-cols-2': folders }">
+                        <AppSelect v-if="folders" searchable aria-label="Cartella Figma" placeholder="Seleziona cartella Figma"
                             :model-value="folder" :disabled="loadingFiles"
                             :options="folders.map(item => ({ value: item.id, label: item.name }))"
                             @update:model-value="loadFiles" />

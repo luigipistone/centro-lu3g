@@ -4304,6 +4304,8 @@ onUnmounted(() => {
                                     :figma="projectForm.figma_url"
                                     :figma-key="projectForm.figma_file_key"
                                     :folders="isAdmin ? figmaProjects : null"
+                                    :project-id="record.id"
+                                    :has-folder="!!record.figma_project_id"
                                     :loading-folders="figmaLoadingProjects"
                                     @reload-folders="loadFigmaProjects"
                                     :site="wordpressProvisioning?.status === 'completed' ? wordpressProvisioning.site_url : ''"

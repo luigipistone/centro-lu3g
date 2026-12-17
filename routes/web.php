@@ -224,6 +224,7 @@ Route::middleware('auth')->group(function () {
     Route::delete('/projects/{projectId}/files/{fileId}', [CentroPageController::class, 'destroyProjectFile'])->name('projects.files.destroy');
     Route::put('/projects/{id}/followers', [CentroPageController::class, 'syncProjectFollowers'])->name('projects.followers.sync');
     Route::post('/projects/{id}/wordpress-provisioning', [WordPressProvisioningController::class, 'store'])->name('projects.wordpress-provisioning.store');
+    Route::get('/projects/{id}/prompt-figma-files', [CentroPageController::class, 'promptFigmaFiles'])->name('projects.prompt-figma-files');
     Route::get('/projects/{id}/wordpress-provisioning', [WordPressProvisioningController::class, 'status'])->name('projects.wordpress-provisioning.status');
     Route::get('/projects/{id}/figma-design-system', [FigmaIntegrationController::class, 'designSystem'])->name('projects.figma-design-system.show');
     Route::post('/projects/{id}/figma-design-system/analyze', [FigmaIntegrationController::class, 'analyzeDesignSystem'])->name('projects.figma-design-system.analyze');

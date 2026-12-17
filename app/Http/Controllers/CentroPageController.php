@@ -8,6 +8,7 @@ use App\Services\AttendanceService;
 use App\Services\CentroBackupService;
 use App\Services\CentroNotificationService;
 use App\Services\EventThemeService;
+use App\Services\FigmaService;
 use App\Services\ClientCsvImportService;
 use App\Services\RolePermissionService;
 use App\Services\PayslipRecognitionService;
@@ -6281,6 +6282,33 @@ class CentroPageController extends Controller
 
             return $item;
         });
+    }
+
+    public function promptFigmaFiles(Request $request, string $id, FigmaService $figma): JsonResponse
+    {
+        $this->ensureRoleCanViewRecord($request, 'projects', $id);
+        $this->ensureGuestCanViewRecord($request, 'projects', $id);
+
+        $folder = DB::table('projects')
+            ->join('services', 'services.id', '=', 'projects.service_id')
+            ->join('wordpress_provisionings as wp', 'wp.project_id', '=', 'projects.id')
+            ->where('projects.id', $id)
+            ->where('wp.status', 'completed')
+            ->where('services.active', true)
+            ->whereRaw('LOWER(services.name) LIKE ?', ['%web%'])
+            ->value('projects.figma_project_id');
+        abort_if(blank($folder), 404);
+
+        try {
+            $files = collect($figma->files($folder))
+                ->filter(fn ($file) => filled($file['key'] ?? null) && filled($file['name'] ?? null))
+                ->map(fn ($file) => ['key' => $file['key'], 'name' => $file['name']])
+                ->values();
+        } catch (\Throwable) {
+            return response()->json(['message' => 'Impossibile caricare i file Figma.'], 422);
+        }
+
+        return response()->json(['files' => $files])->header('Cache-Control', 'private, no-store');
     }
 
     private function projectWordPressData(Request $request, string $projectId): array

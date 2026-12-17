@@ -84,6 +84,32 @@ class WordPressProvisioningTest extends TestCase
         $this->get($url)->assertInertia(fn ($page) => $page->where('related.wordpressProvisioning.credential_item_id', $credential));
     }
 
+    public function test_prompt_files_are_limited_to_the_visible_completed_project_folder(): void
+    {
+        $editor = $this->userWithRole('editor');
+        $guest = $this->userWithRole('guest');
+        [$client, $project] = $this->projectWithClient($editor);
+        $url = route('projects.prompt-figma-files', $project).'?folder=other';
+        $this->mock(\App\Services\FigmaService::class)
+            ->shouldReceive('files')->twice()->with('123')
+            ->andReturn([['key' => 'abc', 'name' => 'Demo', 'thumbnail_url' => 'private']]);
+
+        $this->actingAs($editor)->getJson($url)->assertNotFound();
+        DB::table('wordpress_provisionings')->insert([
+            'id' => Str::uuid(), 'client_id' => $client, 'project_id' => $project,
+            'folder_slug' => 'example', 'site_url' => 'https://example.test', 'status' => 'completed',
+        ]);
+        $this->getJson($url)->assertNotFound();
+        DB::table('projects')->where('id', $project)->update(['figma_project_id' => '123']);
+        $expected = ['files' => [['key' => 'abc', 'name' => 'Demo']]];
+        $this->getJson($url)->assertExactJson($expected);
+        $this->actingAs($guest)->getJson($url)->assertForbidden();
+        DB::table('project_followers')->insert(['id' => Str::uuid(), 'project_id' => $project, 'user_id' => $guest->id]);
+        $this->getJson($url)->assertExactJson($expected);
+        $this->getJson(route('figma.projects'))->assertForbidden();
+        $this->getJson(route('figma.project-files', 'other'))->assertForbidden();
+    }
+
     public function test_project_without_client_cannot_be_provisioned(): void
     {
         Queue::fake();
