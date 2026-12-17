@@ -76,7 +76,7 @@ const values = computed(() => ({
     ...inputs.value,
     LINGUE: languageCodes(languages.value, other.value),
 }));
-const includeDocument = ref(false);
+const documentPickerOpen = ref(false);
 const documentLink = ref('');
 const driveFiles = ref([]);
 const loadingDocuments = ref(false);
@@ -106,15 +106,19 @@ async function loadDocuments() {
     }
 }
 
+function chooseDocument(url) {
+    documentLink.value = url;
+    documentPickerOpen.value = false;
+}
+
 function toggleDocument() {
-    includeDocument.value = !includeDocument.value;
-    documentLink.value = '';
-    if (includeDocument.value) loadDocuments();
+    documentPickerOpen.value = !documentPickerOpen.value;
+    if (documentPickerOpen.value) loadDocuments();
 }
 
 const result = computed(() => {
     const prompt = compilePrompt(props.model, values.value);
-    return includeDocument.value ? withTextDocument(prompt, documentLink.value) : prompt;
+    return documentLink.value.trim() ? withTextDocument(prompt, documentLink.value) : prompt;
 });
 watch(result, () => { message.value = ''; });
 
@@ -157,12 +161,18 @@ async function copy() {
                         @input="inputs[key] = $event.target.value" />
                 </div>
             </div>
+            <div class="space-y-1">
+                <label for="prompt-document" class="text-sm font-medium text-gray-700">Link documento testi</label>
+                <input id="prompt-document" v-model="documentLink" class="form-control w-full" type="url"
+                    placeholder="Facoltativo · Incolla un link o scegli Aggiungi Testo" />
+                <p v-if="documentLink" class="text-xs text-gray-500">Claude deve avere accesso al documento. I file interni richiedono l’accesso al Centro.</p>
+            </div>
             <div class="grid grid-cols-2 gap-2 sm:gap-4">
                 <button type="button" class="btn btn-outline min-w-0 !whitespace-normal !px-2 sm:!px-4" :aria-expanded="picking" @click="togglePicker">
                     {{ picking ? 'Chiudi selezione' : 'Seleziona da Figma' }}
                 </button>
-                <button type="button" class="btn btn-outline min-w-0 !whitespace-normal !px-2 sm:!px-4" :aria-expanded="includeDocument" @click="toggleDocument">
-                    {{ includeDocument ? 'Rimuovi Testo' : 'Aggiungi Testo' }}
+                <button type="button" class="btn btn-outline min-w-0 !whitespace-normal !px-2 sm:!px-4" :aria-expanded="documentPickerOpen" @click="toggleDocument">
+                    {{ documentPickerOpen ? 'Chiudi selezione testi' : 'Aggiungi Testo' }}
                 </button>
             </div>
             <div v-if="picking" class="space-y-3">
@@ -188,19 +198,16 @@ async function copy() {
                     <button type="button" class="underline" @click="loadFiles(folder)">Riprova</button>
                 </p>
             </div>
-            <div v-if="includeDocument" class="space-y-2">
+            <div v-if="documentPickerOpen" class="space-y-2">
                 <AppSelect v-if="documentOptions.length" searchable aria-label="File del progetto"
                     placeholder="Scegli dai file del progetto" :options="documentOptions"
-                    :model-value="documentLink" @update:model-value="documentLink = $event" />
+                    :model-value="documentLink" @update:model-value="chooseDocument" />
                 <p v-if="loadingDocuments" role="status">Caricamento file Drive…</p>
                 <p v-else-if="documentError" role="alert" class="text-sm text-gray-600">
                     File Drive non disponibili.
                     <button type="button" class="underline" @click="loadDocuments">Riprova</button>
                 </p>
                 <p v-else-if="!documentOptions.length" class="text-sm text-gray-500">Nessun file nel progetto. Puoi incollare il link.</p>
-                <input v-model="documentLink" class="form-control w-full" type="url" required
-                    aria-label="Link documento testi" placeholder="Oppure incolla il link al documento" />
-                <p class="text-xs text-gray-500">Claude deve avere accesso al documento. I file interni richiedono l’accesso al Centro.</p>
             </div>
             <fieldset>
                 <legend class="mb-2 text-sm font-medium text-gray-700">Lingue del sito</legend>
