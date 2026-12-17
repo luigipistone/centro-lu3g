@@ -157,52 +157,50 @@ async function copy() {
                         @input="inputs[key] = $event.target.value" />
                 </div>
             </div>
-            <div class="space-y-3">
-                <button type="button" class="btn btn-outline" :aria-expanded="picking" @click="togglePicker">
+            <div class="grid grid-cols-2 gap-2 sm:gap-4">
+                <button type="button" class="btn btn-outline min-w-0 !whitespace-normal !px-2 sm:!px-4" :aria-expanded="picking" @click="togglePicker">
                     {{ picking ? 'Chiudi selezione' : 'Seleziona da Figma' }}
                 </button>
-                <template v-if="picking">
-                    <p v-if="!folders && !hasFolder" class="text-sm text-gray-500">Nessuna cartella Figma collegata. Incolla il link nel campo sopra.</p>
-                    <p v-else-if="loadingFolders" role="status">Caricamento cartelle…</p>
-                    <div v-else-if="folders && !folders.length" class="text-sm text-gray-600">
-                        Nessuna cartella disponibile.
-                        <button type="button" class="font-semibold underline" @click="$emit('reload-folders')">Riprova</button>
-                    </div>
-                    <div v-else class="grid gap-3" :class="{ 'sm:grid-cols-2': folders }">
-                        <AppSelect v-if="folders" searchable aria-label="Cartella Figma" placeholder="Seleziona cartella Figma"
-                            :model-value="folder" :disabled="loadingFiles"
-                            :options="folders.map(item => ({ value: item.id, label: item.name }))"
-                            @update:model-value="loadFiles" />
-                        <AppSelect searchable aria-label="File Figma" :model-value="''"
-                            :placeholder="loadingFiles ? 'Caricamento file…' : folder && !files.length ? 'Nessun file disponibile' : 'Seleziona file Figma'"
-                            :disabled="loadingFiles || !files.length"
-                            :options="files.map(item => ({ value: item.key, label: item.name }))"
-                            @update:model-value="chooseFile" />
-                    </div>
-                    <p v-if="fileError" role="alert" class="text-sm text-red-600">
-                        {{ fileError }}
-                        <button type="button" class="underline" @click="loadFiles(folder)">Riprova</button>
-                    </p>
-                </template>
-            </div>
-            <div class="space-y-2">
-                <button type="button" class="btn btn-outline" :aria-expanded="includeDocument" @click="toggleDocument">
-                    {{ includeDocument ? 'Rimuovi documento dal prompt' : 'Aggiungi documento testi' }}
+                <button type="button" class="btn btn-outline min-w-0 !whitespace-normal !px-2 sm:!px-4" :aria-expanded="includeDocument" @click="toggleDocument">
+                    {{ includeDocument ? 'Rimuovi Testo' : 'Aggiungi Testo' }}
                 </button>
-                <template v-if="includeDocument">
-                    <AppSelect v-if="documentOptions.length" searchable aria-label="File del progetto"
-                        placeholder="Scegli dai file del progetto" :options="documentOptions"
-                        :model-value="documentLink" @update:model-value="documentLink = $event" />
-                    <p v-if="loadingDocuments" role="status">Caricamento file Drive…</p>
-                    <p v-else-if="documentError" role="alert" class="text-sm text-gray-600">
-                        File Drive non disponibili.
-                        <button type="button" class="underline" @click="loadDocuments">Riprova</button>
-                    </p>
-                    <p v-else-if="!documentOptions.length" class="text-sm text-gray-500">Nessun file nel progetto. Puoi incollare il link.</p>
-                    <input v-model="documentLink" class="form-control w-full" type="url" required
-                        aria-label="Link documento testi" placeholder="Oppure incolla il link al documento" />
-                    <p class="text-xs text-gray-500">Claude deve avere accesso al documento. I file interni richiedono l’accesso al Centro.</p>
-                </template>
+            </div>
+            <div v-if="picking" class="space-y-3">
+                <p v-if="!folders && !hasFolder" class="text-sm text-gray-500">Nessuna cartella Figma collegata. Incolla il link nel campo sopra.</p>
+                <p v-else-if="loadingFolders" role="status">Caricamento cartelle…</p>
+                <div v-else-if="folders && !folders.length" class="text-sm text-gray-600">
+                    Nessuna cartella disponibile.
+                    <button type="button" class="font-semibold underline" @click="$emit('reload-folders')">Riprova</button>
+                </div>
+                <div v-else class="grid gap-3" :class="{ 'sm:grid-cols-2': folders }">
+                    <AppSelect v-if="folders" searchable aria-label="Cartella Figma" placeholder="Seleziona cartella Figma"
+                        :model-value="folder" :disabled="loadingFiles"
+                        :options="folders.map(item => ({ value: item.id, label: item.name }))"
+                        @update:model-value="loadFiles" />
+                    <AppSelect searchable aria-label="File Figma" :model-value="''"
+                        :placeholder="loadingFiles ? 'Caricamento file…' : folder && !files.length ? 'Nessun file disponibile' : 'Seleziona file Figma'"
+                        :disabled="loadingFiles || !files.length"
+                        :options="files.map(item => ({ value: item.key, label: item.name }))"
+                        @update:model-value="chooseFile" />
+                </div>
+                <p v-if="fileError" role="alert" class="text-sm text-red-600">
+                    {{ fileError }}
+                    <button type="button" class="underline" @click="loadFiles(folder)">Riprova</button>
+                </p>
+            </div>
+            <div v-if="includeDocument" class="space-y-2">
+                <AppSelect v-if="documentOptions.length" searchable aria-label="File del progetto"
+                    placeholder="Scegli dai file del progetto" :options="documentOptions"
+                    :model-value="documentLink" @update:model-value="documentLink = $event" />
+                <p v-if="loadingDocuments" role="status">Caricamento file Drive…</p>
+                <p v-else-if="documentError" role="alert" class="text-sm text-gray-600">
+                    File Drive non disponibili.
+                    <button type="button" class="underline" @click="loadDocuments">Riprova</button>
+                </p>
+                <p v-else-if="!documentOptions.length" class="text-sm text-gray-500">Nessun file nel progetto. Puoi incollare il link.</p>
+                <input v-model="documentLink" class="form-control w-full" type="url" required
+                    aria-label="Link documento testi" placeholder="Oppure incolla il link al documento" />
+                <p class="text-xs text-gray-500">Claude deve avere accesso al documento. I file interni richiedono l’accesso al Centro.</p>
             </div>
             <fieldset>
                 <legend class="mb-2 text-sm font-medium text-gray-700">Lingue del sito</legend>
