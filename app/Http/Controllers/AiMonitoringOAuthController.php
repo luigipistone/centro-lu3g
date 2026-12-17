@@ -177,62 +177,83 @@ class AiMonitoringOAuthController extends Controller
         return redirect()->away($target)->withHeaders(AiMonitoringController::headers());
     }
 
+    private function refused(string $error, string $reason, ?object $grant = null)
+    {
+        $this->access->denied($grant, 'oauth', $reason, 400);
+
+        return $this->error($error);
+    }
+
     public function token(Request $r)
     {
         $this->secure($r);
         $client = $r->input('client_id');
         $type = $r->input('grant_type');
         if (! is_string($client) || ! DB::table('ai_monitoring_oauth_clients')->where('id', $client)->exists()) {
-            return $this->error('invalid_client');
+            return $this->refused('invalid_client', 'invalid_client');
         }
         if ($r->input('resource', route('monitoring.ai.mcp')) !== route('monitoring.ai.mcp')) {
-            return $this->error('invalid_target');
+            return $this->refused('invalid_target', 'invalid_target');
         }
         if (! in_array($type, ['authorization_code', 'refresh_token'], true)) {
-            return $this->error('unsupported_grant_type');
+            return $this->refused('unsupported_grant_type', 'unsupported_grant_type');
         }
         $kind = $type === 'authorization_code' ? 'code' : 'refresh';
         $secret = $r->input($kind === 'code' ? 'code' : 'refresh_token');
         if (! is_string($secret) || ! preg_match('/^[a-f0-9]{64}$/D', $secret)) {
-            return $this->error('invalid_grant');
+            return $this->refused('invalid_grant', 'invalid_grant');
         }
 
-        return DB::transaction(function () use ($r, $client, $kind, $secret) {
-            $g = DB::table('ai_monitoring_grants')->where('digest', hash('sha256', $secret))->where('kind', $kind)->lockForUpdate()->first();
+        $digest = hash('sha256', $secret);
+        $grant = DB::table('ai_monitoring_grants')->where('digest', $digest)->where('kind', $kind);
+        // Observe on the primary BEFORE the locking read. Only a request which
+        // saw this exact grant unused can have raced its rotation. No grace
+        // period, client timestamps, token caching or second issuance.
+        $overlapCandidate = $kind === 'refresh' && (clone $grant)->useWritePdo()
+            ->where('client_id', $client)->whereNull('used_at')->exists();
+
+        return DB::transaction(function () use ($r, $client, $kind, $grant, $overlapCandidate) {
+            $g = $grant->lockForUpdate()->first();
             if (! $g || $g->client_id !== $client) {
-                return $this->error('invalid_grant');
+                return $this->refused('invalid_grant', $kind.'_unmatched');
+            }
+            if ($g->used_at && $overlapCandidate) {
+                return $this->refused('invalid_grant', 'refresh_overlap', $g);
             }
             if ($g->used_at) {
                 if ($kind === 'refresh') {
                     DB::table('ai_monitoring_grants')->where('family', $g->family)->delete();
                 }
 
-                return $this->error('invalid_grant');
+                return $this->refused('invalid_grant', $kind.'_replay', $g);
+            }
+            if ($g->expires_at !== null && \Carbon\Carbon::parse($g->expires_at)->lte(now())) {
+                return $this->refused('invalid_grant', $kind.'_expired', $g);
             }
             $c = $this->access->grantContext($g);
             if (! $c) {
-                return $this->error('invalid_grant');
+                return $this->refused('invalid_grant', $kind.'_context', $g);
             }
             $context = json_decode($g->context, true);
             if (($context['resource'] ?? null) !== route('monitoring.ai.mcp')) {
-                return $this->error('invalid_target');
+                return $this->refused('invalid_target', $kind.'_target', $g);
             }
             if ($kind === 'code') {
                 $verifier = $r->input('code_verifier');
                 if (! is_string($verifier) || ! preg_match('/^[A-Za-z0-9._~-]{43,128}$/D', $verifier) || $r->input('redirect_uri') !== $context['redirect_uri'] ||
                     ! hash_equals($context['challenge'], rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '='))) {
-                    return $this->error('invalid_grant');
+                    return $this->refused('invalid_grant', 'code_pkce', $g);
                 }
             }
             $scopes = $context['scopes'];
             if ($r->filled('scope')) {
                 $scope = $r->input('scope');
                 if (! is_string($scope)) {
-                    return $this->error('invalid_scope');
+                    return $this->refused('invalid_scope', $kind.'_scope', $g);
                 }
                 $requested = array_values(array_unique(explode(' ', trim($scope))));
                 if (array_diff($requested, $scopes) || ! in_array('monitoring:read', $requested, true)) {
-                    return $this->error('invalid_scope');
+                    return $this->refused('invalid_scope', $kind.'_scope', $g);
                 }
                 $scopes = $requested;
             }
@@ -246,7 +267,7 @@ class AiMonitoringOAuthController extends Controller
             $remember = ($context['remember_agent'] ?? false) === true;
             $deadline = array_key_exists('deadline', $context) ? $context['deadline'] : now()->addDays(30)->timestamp;
             if ($deadline === null && !$remember) {
-                return $this->error('invalid_grant');
+                return $this->refused('invalid_grant', 'refresh_deadline', $g);
             }
             if ($c->expires_at !== null) {
                 $deadline = $deadline === null ? $c->expires_at->timestamp : min($deadline, $c->expires_at->timestamp);
@@ -255,7 +276,7 @@ class AiMonitoringOAuthController extends Controller
             if ($minutes !== null && $minutes < 1) {
                 DB::table('ai_monitoring_grants')->where('family', $g->family)->delete();
 
-                return $this->error('invalid_grant');
+                return $this->refused('invalid_grant', 'refresh_expired', $g);
             }
             $accessMinutes = min(10, $minutes ?? 10);
             $access = $this->access->issue($c, 'access', $accessMinutes, $client, $g->family, ['scopes' => $scopes, 'resource' => $context['resource']]);

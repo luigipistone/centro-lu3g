@@ -357,7 +357,7 @@ class AiMonitoringTest extends TestCase
         }
     }
 
-    private function parityToken(User $owner, string $connection): string
+    private function parityToken(User $owner, string $connection, ?array &$refresh = null): string
     {
         $redirect = 'http://127.0.0.1:8765/callback';
         $client = $this->postJson('/monitoring/ai/oauth/register', [
@@ -374,9 +374,70 @@ class AiMonitoringTest extends TestCase
         ])->assertRedirect();
         parse_str(parse_url($response->headers->get('Location'), PHP_URL_QUERY), $callback);
 
-        return $this->postJson('/monitoring/ai/oauth/token', $params + [
+        $result = $this->postJson('/monitoring/ai/oauth/token', $params + [
             'grant_type'=>'authorization_code', 'code'=>$callback['code'], 'code_verifier'=>$verifier,
-        ])->assertOk()->json('access_token');
+        ])->assertOk()->json();
+        $refresh = ['client_id'=>$client, 'grant_type'=>'refresh_token', 'refresh_token'=>$result['refresh_token']];
+
+        return $result['access_token'];
+    }
+
+    public function test_overlapping_refresh_rejects_loser_without_revoking_winner_but_later_reuse_revokes(): void
+    {
+        [$owner] = $this->fixture();
+        $connection = $this->create($owner);
+        $this->parityToken($owner, $connection, $refresh);
+        $winner = null;
+        $armed = true;
+        // Interleave a complete second exchange after the first observed the
+        // unused grant, but before its SELECT FOR UPDATE. No timing assumptions.
+        DB::listen(function ($query) use (&$armed, &$winner, $refresh) {
+            if ($armed && str_contains($query->sql, 'ai_monitoring_grants')
+                && str_contains(strtolower($query->sql), 'exists') && str_contains($query->sql, 'used_at')) {
+                $armed = false;
+                $winner = $this->postJson('/monitoring/ai/oauth/token', $refresh)->assertOk()->json();
+            }
+        });
+        $this->postJson('/monitoring/ai/oauth/token', $refresh)->assertStatus(400)
+            ->assertExactJson(['error' => 'invalid_grant']);
+        $this->assertNotNull($winner);
+        $this->assertDatabaseHas('ai_monitoring_access_logs', ['connection_id'=>$connection, 'operation'=>'refresh_overlap', 'status'=>400]);
+        $this->rpc($winner['access_token'], 'tools/list')->assertOk();
+        $this->assertSame(1, DB::table('ai_monitoring_grants')->where('connection_id', $connection)
+            ->where('kind', 'refresh')->whereNull('used_at')->count());
+        $this->postJson('/monitoring/ai/oauth/token', $refresh)->assertStatus(400);
+        $this->assertDatabaseHas('ai_monitoring_access_logs', ['connection_id'=>$connection, 'operation'=>'refresh_replay']);
+        $this->rpc($winner['access_token'], 'tools/list')->assertUnauthorized();
+        $this->assertDatabaseMissing('ai_monitoring_grants', ['connection_id'=>$connection]);
+    }
+
+    public function test_events_errors_are_distinct_and_never_log_input(): void
+    {
+        [$owner] = $this->fixture();
+        $connection = $this->create($owner);
+        $token = $this->parityToken($owner, $connection);
+        $this->travel(1)->minute();
+        $before = DB::table('ai_monitoring_connections')->where('id', $connection)->value('last_access_at');
+        $this->rpc($token, 'tools/call', ['name'=>'centro_monitoring_events','arguments'=>['cursor'=>123]])
+            ->assertOk()->assertJsonPath('error.code', -32602)->assertSee('stringa');
+        $this->assertDatabaseHas('ai_monitoring_access_logs', ['connection_id'=>$connection, 'operation'=>'events_cursor_type', 'status'=>422]);
+        foreach ([
+            [['limit'=>101], 'events_limit', 422, '1 a 100'],
+            [['modules'=>'synthetic-private-module'], 'events_modules', 422, 'moduli'],
+            [['cursor'=>'synthetic-private-cursor'], 'events_cursor', 410, 'events_cursor'],
+        ] as [$args, $reason, $status, $hint]) {
+            $response = $this->rpc($token, 'tools/call', ['name'=>'centro_monitoring_events','arguments'=>$args]);
+            $response->assertOk()->assertJsonPath('result.isError', true)->assertSee("HTTP $status")->assertSee($hint);
+            $this->assertDatabaseHas('ai_monitoring_access_logs', ['connection_id'=>$connection, 'operation'=>$reason, 'status'=>$status]);
+        }
+        $this->travel(10)->minutes();
+        $this->rpc($token, 'tools/list')->assertUnauthorized();
+        $this->assertDatabaseHas('ai_monitoring_access_logs', ['connection_id'=>$connection, 'operation'=>'access_expired', 'status'=>401]);
+        $this->assertSame($before, DB::table('ai_monitoring_connections')->where('id', $connection)->value('last_access_at'));
+        $logs = json_encode(DB::table('ai_monitoring_access_logs')->get());
+        foreach ([$token, hash('sha256', $token), 'synthetic-private'] as $private) {
+            $this->assertStringNotContainsString($private, $logs);
+        }
     }
 
     #[\PHPUnit\Framework\Attributes\TestWith(['superadmin'])]

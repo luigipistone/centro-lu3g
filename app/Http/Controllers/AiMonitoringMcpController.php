@@ -62,14 +62,22 @@ class AiMonitoringMcpController extends Controller
         abort_unless($r->isSecure() || app()->environment('local', 'testing'), 403);
         // No browser cross-origin access. Non-browser MCP clients omit Origin.
         if ($r->headers->has('Origin') && $r->header('Origin') !== $r->getSchemeAndHttpHost()) {
+            $this->access->denied(null, 'mcp', 'origin_denied', 403);
             return $this->error(null, -32600, 'Origin not allowed', 403);
         }
         $grant = $this->access->grant($r->bearerToken(), 'access');
         $c = $this->access->grantContext($grant);
+        $reason = match (true) {
+            ! $grant => 'access_unmatched',
+            $grant->expires_at && \Carbon\Carbon::parse($grant->expires_at)->lte(now()) => 'access_expired',
+            default => 'access_context',
+        };
         if ($c && (json_decode($grant->context, true)['resource'] ?? null) !== route('monitoring.ai.mcp')) {
+            $reason = 'access_resource';
             $c = null;
         }
         if (! $c) {
+            $this->access->denied($grant, 'mcp', $reason, 401);
             return $this->json(['error' => 'invalid_token'], 401)->header('WWW-Authenticate', 'Bearer resource_metadata="'.route('monitoring.ai.oauth.resource').'", scope="monitoring:read"');
         }
         if ($r->method() !== 'POST') {
@@ -113,13 +121,28 @@ class AiMonitoringMcpController extends Controller
         }
         $name = $params['name'] ?? '';
         $args = $params['arguments'] ?? [];
-        $tool = collect($this->tools())->firstWhere('name', $name);
+        $tool = collect($this->tools())->firstWhere('name', '===', $name);
         if (! $tool || ! is_array($args) || array_diff(array_keys($args), array_keys($tool['inputSchema']['properties'])) || array_diff($tool['inputSchema']['required'], array_keys($args))) {
-            return $this->error($id, -32602, 'Invalid tool arguments');
+            $this->access->denied($grant, 'mcp', 'invalid_arguments', 422);
+
+            return $this->error($id, -32602, $name === 'centro_monitoring_events'
+                ? 'Parametri accettati: modules, limit, cursor.'
+                : 'Invalid tool arguments');
         }
         foreach ($args as $key => $value) {
             $type = $tool['inputSchema']['properties'][$key]['type'];
             if (($type === 'string' && (! is_string($value) || strlen($value) > 4096)) || ($type === 'integer' && ! is_int($value)) || ($type === 'boolean' && ! is_bool($value))) {
+                if ($name === 'centro_monitoring_events') {
+                    $this->access->denied($grant, 'mcp', 'events_'.$key.'_type', 422);
+
+                    return $this->error($id, -32602, match ($key) {
+                        'cursor' => 'Usa una stringa per cursor o ometti il parametro.',
+                        'limit' => 'Usa un limite intero da 1 a 100.',
+                        'modules' => 'Usa una stringa per modules, con nomi separati da virgole.',
+                    });
+                }
+                $this->access->denied($grant, 'mcp', 'invalid_arguments', 422);
+
                 return $this->error($id, -32602, 'Invalid tool arguments');
             }
             if (is_bool($value)) {
@@ -143,21 +166,36 @@ class AiMonitoringMcpController extends Controller
                 'item' => $monitoring->item($request, (string) $args['type'], (string) $args['id']),
             };
             if (! $this->access->grantContext($this->access->grant($r->bearerToken(), 'access'))) {
+                $this->access->denied($grant, 'mcp', 'access_changed', 401);
                 return $this->json(['error' => 'invalid_token'], 401)->header('WWW-Authenticate', 'Bearer error="invalid_token"');
             }
             $data = $response->getData(true);
             $this->access->log($c, 'mcp', $operation, $response->getStatusCode());
 
             return $this->rpc($id, ['content' => [['type' => 'text', 'text' => json_encode($data, JSON_THROW_ON_ERROR)]]]);
-        } catch (ValidationException) {
+        } catch (ValidationException $validation) {
             $status = 422;
         } catch (HttpExceptionInterface $e) {
             $status = $e->getStatusCode();
         } catch (\Throwable) {
             $status = 500;
         }
-        $this->access->log($c,'mcp',$operation,$status);
+        $detail = '';
+        $reason = $operation;
+        if ($operation === 'events') {
+            [$reason, $detail] = match (true) {
+                $status === 410 => ['events_cursor', 'Riparti da uno snapshot e usa events_cursor con gli stessi moduli nello stesso ordine.'],
+                $status === 422 && isset($validation) && $validation->validator->errors()->has('limit') =>
+                    ['events_limit', 'Usa un limite intero da 1 a 100.'],
+                $status === 422 => ['events_modules', 'Verifica i nomi dei moduli. Separali con virgole senza spazi.'],
+                $status === 403 => ['events_forbidden', 'Verifica gli ambiti autorizzati con health.'],
+                $status === 503 => ['events_unavailable', 'Registro eventi non disponibile. Riprova più tardi.'],
+                default => ['events_failed', ''],
+            };
+        }
+        $this->access->denied($grant, 'mcp', $reason, $status);
+        $message = trim("Monitoring request unavailable (HTTP {$status}). {$detail}");
 
-        return $this->rpc($id,['isError' => true, 'content' => [['type' => 'text', 'text' => 'Monitoring request unavailable (HTTP '.$status.').']]]);
+        return $this->rpc($id, ['isError' => true, 'content' => [['type' => 'text', 'text' => $message]]]);
     }
 }

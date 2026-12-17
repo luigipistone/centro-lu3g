@@ -218,6 +218,24 @@ class AiMonitoringAccess
         return [$c, $c->created_by];
     }
 
+    // Only pass constant operation codes. Refusals must not update last_access_at.
+    public function denied(?object $grant, string $channel, string $operation, int $status): void
+    {
+        try {
+            if ($grant) {
+                DB::table('ai_monitoring_access_logs')->insert([
+                    'connection_id' => $grant->connection_id, 'channel' => $channel,
+                    'operation' => $operation, 'status' => $status, 'created_at' => now(),
+                ]);
+            } else {
+                // A missing grant cannot safely be attributed to an agent.
+                \Illuminate\Support\Facades\Log::notice('monitoring.denied', compact('channel', 'operation', 'status'));
+            }
+        } catch (\Throwable) {
+            // Diagnostics must never roll back a revocation or disclose request data.
+        }
+    }
+
     public function log(AiMonitoringContext $c, string $channel, string $operation, int $status): void
     {
         DB::table('ai_monitoring_access_logs')->insert(['connection_id' => $c->id, 'channel' => $channel, 'operation' => $operation, 'status' => $status, 'created_at' => now()]);
