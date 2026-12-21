@@ -99,7 +99,7 @@ async function publish() {
             <div class="flex flex-col gap-2">
                 <Link :href="route('documents.list')" class="inline-flex items-center gap-1 self-start text-sm font-semibold text-gray-500 transition hover:text-[hsl(var(--primary-app))]"><ArrowLeft class="h-4 w-4" :stroke-width="1.7" /> Torna a tutti i documenti</Link>
                 <h2 class="text-xl font-semibold leading-tight text-gray-800">Riconosci cedolini</h2>
-                <p class="text-sm text-gray-500">Cedolini mensili e tredicesime. I riepiloghi aziendali sono esclusi dalla pubblicazione.</p>
+                <p class="text-sm text-gray-500">Cedolini mensili, tredicesime e quattordicesime. I riepiloghi aziendali sono esclusi dalla pubblicazione.</p>
             </div>
         </template>
         <div class="py-8">
