@@ -1,4 +1,5 @@
 <script setup>
+import { splitPayslips } from '@/utils/splitPayslips';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import AppSelect from '@/Components/AppSelect.vue';
 import { Head, Link } from '@inertiajs/vue3';
@@ -22,6 +23,7 @@ const selectedRows = computed(() => rows.value.filter((row) => row.selected));
 const canPublish = computed(() => selectedRows.value.length > 0 && selectedRows.value.every((row) => row.user_id && row.title && !row.duplicate));
 
 function setFiles(newFiles) {
+    if (busy.value || publishing.value) return;
     files.value = [...newFiles];
     rows.value = [];
     error.value = '';
@@ -37,11 +39,27 @@ async function analyze() {
     if (!files.value.length || busy.value) return;
     busy.value = true;
     error.value = '';
-    const data = new FormData();
-    files.value.forEach((file) => data.append('files[]', file));
-    try {
+    rows.value = [];
+    const preview = async (batch) => {
+        const data = new FormData();
+        batch.forEach(file => data.append('files[]', file));
         const response = await window.axios.post(route('documents.compensi.recognition.preview'), data);
-        rows.value = response.data.rows.map((row) => ({ ...row, selected: Boolean(row.user_id && row.title && !row.duplicate) }));
+        if (response.data.rows.length !== batch.length) throw new Error('Analisi incompleta.');
+        return response.data.rows;
+    };
+    try {
+        let batch = files.value;
+        let results = await preview(batch);
+        if (results.some(row => row.split_pages)) {
+            if (results.reduce((total, row) => total + (row.split_pages || 1), 0) > 60) {
+                error.value = 'Seleziona al massimo 60 cedolini o pagine da separare.';
+                return;
+            }
+            batch = await splitPayslips(batch, results);
+            results = await preview(batch);
+        }
+        files.value = batch;
+        rows.value = results.map(row => ({ ...row, selected: Boolean(row.user_id && row.title && !row.duplicate) }));
     } catch (failure) {
         error.value = failure.response?.data?.errors?.files?.[0] || failure.response?.data?.message || 'Analisi non riuscita.';
     } finally {
@@ -81,7 +99,7 @@ async function publish() {
             <div class="flex flex-col gap-2">
                 <Link :href="route('documents.list')" class="inline-flex items-center gap-1 self-start text-sm font-semibold text-gray-500 transition hover:text-[hsl(var(--primary-app))]"><ArrowLeft class="h-4 w-4" :stroke-width="1.7" /> Torna a tutti i documenti</Link>
                 <h2 class="text-xl font-semibold leading-tight text-gray-800">Riconosci cedolini</h2>
-                <p class="text-sm text-gray-500">Riconoscimento e pubblicazione dei cedolini.</p>
+                <p class="text-sm text-gray-500">Cedolini mensili e tredicesime. I riepiloghi aziendali sono esclusi dalla pubblicazione.</p>
             </div>
         </template>
         <div class="py-8">
@@ -121,8 +139,8 @@ async function publish() {
                     <div class="hidden border-b border-gray-100 pb-2 text-xs font-semibold uppercase text-gray-500 md:grid md:grid-cols-[24px_minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)] md:gap-4"><span></span><span>File</span><span>Documento</span><span>Destinatario</span></div>
                     <div v-for="row in rows" :key="row.index" class="grid grid-cols-[24px_minmax(0,1fr)] gap-3 border-b border-gray-100 py-3 last:border-b-0 md:grid-cols-[24px_minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)] md:items-center md:gap-4">
                         <input v-model="row.selected" type="checkbox" class="rounded border-gray-300 text-[hsl(var(--primary-app))]" :disabled="!row.title || row.duplicate" :aria-label="`Seleziona ${row.file_name}`" />
-                        <div class="min-w-0"><p class="truncate text-sm font-medium text-gray-900" :title="row.file_name">{{ row.file_name }}</p><p class="mt-1 text-xs text-gray-500">{{ row.name || 'Nominativo non leggibile' }}</p></div>
-                        <div class="col-start-2 text-sm font-medium text-gray-800 md:col-auto">{{ row.title || 'Periodo non riconosciuto' }}</div>
+                        <div class="min-w-0"><p class="truncate text-sm font-medium text-gray-900" :title="row.file_name">{{ row.file_name }}</p><p class="mt-1 text-xs text-gray-500">{{ row.summary ? 'Riepilogo aziendale escluso' : row.name || 'Nominativo non leggibile' }}</p></div>
+                        <div class="col-start-2 text-sm font-medium text-gray-800 md:col-auto">{{ row.summary ? '—' : row.title || 'Periodo non riconosciuto' }}</div>
                         <div class="col-start-2 min-w-0 md:col-auto"><AppSelect v-model="row.user_id" :options="userOptions" searchable :disabled="!row.title || row.duplicate" /><p v-if="row.duplicate" class="mt-1 text-xs text-amber-700">Già pubblicato per questa persona</p><p v-else-if="!row.user_id && row.title" class="mt-1 inline-flex items-center gap-1 text-xs text-amber-700"><AlertCircle class="h-3 w-3" /> Seleziona la persona</p><p v-else-if="row.match === 'fiscal_code'" class="mt-1 text-xs text-green-700">Identificato tramite codice fiscale</p></div>
                     </div>
                 </section>

@@ -1762,7 +1762,8 @@ class CentroPageController extends Controller
             ->select('users.id', 'users.name', 'profiles.fiscal_code')->get();
         $rows = [];
         foreach ($payload['files'] as $index => $file) {
-            $data = $recognizer->recognize($file->getRealPath());
+            $inspection = $recognizer->inspect($file->getRealPath());
+            $data = $inspection['document'] ?? null;
             $matches = $data ? $users->filter(function ($user) use ($data) {
                 if ($user->fiscal_code) {
                     return strtoupper($user->fiscal_code) === $data['fiscal_code'];
@@ -1780,6 +1781,8 @@ class CentroPageController extends Controller
             $rows[] = [
                 'index' => $index,
                 'file_name' => $file->getClientOriginalName(),
+                'split_pages' => $inspection['split_pages'] ?? null,
+                'summary' => $inspection['summary'] ?? false,
                 'name' => $data['name'] ?? null,
                 'title' => $data['title'] ?? null,
                 'month' => $data['month'] ?? null,

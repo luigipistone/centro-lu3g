@@ -2,24 +2,66 @@
 
 namespace App\Services;
 
+use Illuminate\Support\Facades\DB;
 use Smalot\PdfParser\Parser;
 
 class PayslipRecognitionService
 {
+    private array $titles = [];
+
     private const MONTHS = [
         'GENNAIO', 'FEBBRAIO', 'MARZO', 'APRILE', 'MAGGIO', 'GIUGNO',
-        'LUGLIO', 'AGOSTO', 'SETTEMBRE', 'OTTOBRE', 'NOVEMBRE', 'DICEMBRE',
+        'LUGLIO', 'AGOSTO', 'SETTEMBRE', 'OTTOBRE', 'NOVEMBRE', 'DICEMBRE', 'TREDICESIMA',
     ];
 
     public function recognize(string $path): ?array
     {
+        return $this->inspect($path)['document'] ?? null;
+    }
+
+    public function inspect(string $path): array
+    {
         try {
-            $text = (new Parser)->parseFile($path)->getText();
+            $pdf = (new Parser)->parseFile($path);
+            $pages = $pdf->getPages();
+            $text = $pdf->getText();
         } catch (\Throwable) {
-            return null;
+            return [];
         }
 
-        return $this->recognizeText($text);
+        $summary = preg_match('/RIEPILOGO\s+PER\s+AZIENDA/iu', $text);
+        if (count($pages) > 1 && ($summary || preg_match('/TREDICESIMA\s*20\d{2}/iu', $text))) {
+            // The combined upload must never be stored as an employee's document.
+            return ['split_pages' => count($pages)];
+        }
+        if ($summary) {
+            return ['summary' => true];
+        }
+
+        $document = $this->recognizeText($text);
+        if (($document['month'] ?? null) === 13) {
+            $document['title'] = $this->titles[$document['year']] ??= $this->thirteenthTitle($document['year']);
+        }
+
+        return ['document' => $document];
+    }
+
+    private function thirteenthTitle(int $year): string
+    {
+        $titles = DB::table('company_documents')->where('category', 'compensi')
+            ->where('document_year', '<=', $year)
+            ->where(fn ($query) => $query->whereRaw('LOWER(title) LIKE ?', ['%tredicesima%'])
+                ->orWhere('title', 'like', '%13%'))
+            ->select('document_year', 'title')->selectRaw('COUNT(*) AS frequency')
+            ->groupBy('document_year', 'title')->orderByDesc('document_year')->orderByDesc('frequency')->get();
+
+        foreach ($titles as $row) {
+            if (preg_match('/^(?:compenso[ -]+)?(?:tredicesima|13(?:ª|a|ma|esima|°))(?: mensilit[àa])?[ -]+'.(int) $row->document_year.'$/iu', $row->title)) {
+                return substr($row->title, 0, -4).$year;
+            }
+        }
+
+        return 'Compenso Tredicesima '.$year;
     }
 
     public function recognizeText(string $text): ?array

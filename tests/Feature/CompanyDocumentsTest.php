@@ -30,6 +30,41 @@ class CompanyDocumentsTest extends TestCase
         $this->assertSame('SPNGRT95L63F205Q', $result['fiscal_code']);
     }
 
+    public function test_thirteenth_salary_preview_isolates_pages_and_recovers_the_previous_title(): void
+    {
+        Storage::fake('local');
+        $admin = User::factory()->create();
+        $this->role($admin, 'superadmin');
+        $recipient = User::factory()->create(['name' => 'Greta Saponara']);
+        $this->actingAs($admin);
+        $make = function (string $html): UploadedFile {
+            $pdf = new Dompdf;
+            $pdf->loadHtml($html);
+            $pdf->render();
+
+            return UploadedFile::fake()->createWithContent('CED.13.26.pdf', $pdf->output());
+        };
+        $line = '<p>TREDICESIMA 202600011565</p><p>000024 SAPONARA GRETA SPNGRT95L63F205Q</p>';
+        $summary = '<p>TREDICESIMA 2026 RIEPILOGO per AZIENDA</p>';
+        $batch = $line.'<div style="page-break-before: always">'.$summary.'</div>';
+        $preview = route('documents.compensi.recognition.preview');
+        $publish = route('documents.compensi.recognition.publish');
+        $this->postJson($preview, ['files' => [$make($batch), $make($summary), $make($line)]])
+            ->assertOk()->assertJsonPath('rows.0.split_pages', 2)->assertJsonPath('rows.0.user_id', null)
+            ->assertJsonPath('rows.1.summary', true)->assertJsonPath('rows.1.title', null)
+            ->assertJsonPath('rows.2.title', 'Compenso Tredicesima 2026')
+            ->assertJsonPath('rows.2.user_id', $recipient->id)->assertJsonPath('rows.2.month', 13);
+        $selection = ['publication_confirmed' => true, 'selected' => [true], 'user_ids' => [$recipient->id]];
+        foreach ([$batch, $summary] as $unsafe) {
+            $this->post($publish, $selection + ['files' => [$make($unsafe)]])->assertSessionHasErrors('files');
+        }
+        $this->assertDatabaseCount('company_documents', 0);
+        $this->postJson($publish, $selection + ['files' => [$make($line)]])->assertOk();
+        $this->post($publish, $selection + ['files' => [$make($line)]])->assertSessionHasErrors('files');
+        DB::table('company_documents')->update(['title' => 'Tredicesima 2025', 'document_year' => 2025]);
+        $this->postJson($preview, ['files' => [$make($line)]])->assertJsonPath('rows.0.title', 'Tredicesima 2026');
+    }
+
     public function test_payslip_recognition_page_and_upload_are_superadmin_only(): void
     {
         $manager = User::factory()->create();
