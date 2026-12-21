@@ -43,7 +43,7 @@ class AiMonitoringMcpController extends Controller
         }
         $snapshot['period'] = ['type'=>'string', 'enum'=>['active','due'], 'description'=>'Scheduled overlap or due date. Only records already created.'];
         $defs = [
-            'centro_monitoring_snapshot' => ['Search by q (name or ID), filter by client_id, project_id, parent_id, task_id or person. Use health for authorized modules. Use next_cursor with unchanged filters. Only stored tasks, never forecasts.', $snapshot, []],
+            'centro_monitoring_snapshot' => ['Search by q (name or ID), filter by client_id, project_id, parent_id, task_id or person. Use health for authorized modules. Use next_cursor with unchanged filters. Only stored tasks, never forecasts. Live snapshot only: request modules=closures for company closure days or modules=attendance_reports for attendance and vacation minutes by person (optional person filter). Request separately with from and to YYYY-MM-DD, max 31 days for reports. Closure vacation is included in vacation, never add it twice.', $snapshot, []],
             'centro_monitoring_events' => ['Pass snapshot events_cursor with the same modules, then persist next_cursor even on empty pages. Follow has_more.', ['modules' => $modules, 'limit' => $limit, 'cursor' => $cursor], []],
             'centro_monitoring_health' => ['Read source availability and capture status', ['modules' => $modules], []],
             'centro_monitoring_item' => ['Use entity_type and entity_id as type and id. Follow details.related via snapshot. Client VAT is details.vat_number.', ['type' => ['type' => 'string'], 'id' => ['type' => 'string']], ['type', 'id']],

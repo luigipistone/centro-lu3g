@@ -29,7 +29,7 @@ class MonitoringCapture
             if ($initial) {
                 foreach (['monitoring_events', 'monitoring_records'] as $table) DB::table($table)->where('connection_id', $c->id)->delete();
             }
-            $modules = MonitoringAccess::allowedModules($c, $user);
+            $modules = array_values(array_diff(MonitoringAccess::allowedModules($c, $user), MonitoringAccess::LIVE));
             $role = MonitoringAccess::role($user);
             $key = config('app.key');
             $memo = [];

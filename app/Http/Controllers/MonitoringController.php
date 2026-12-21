@@ -108,6 +108,14 @@ class MonitoringController extends Controller
             $position = $payload['position'];
             $watermark = $payload['watermark'] ?? null;
         }
+        if (array_intersect($modules, MonitoringAccess::LIVE)) {
+            abort_if(count($modules) !== 1, 422);
+            [$rows, $after] = app(\App\Services\MonitoringAttendance::class)->page(
+                $c, $modules[0], $filters, $position[1], in_array('closures', $allowed, true)
+            );
+            $cursor = $after === null ? null : Crypt::encryptString(json_encode(['fingerprint' => $fingerprint, 'position' => [0, $after]]));
+            return response()->json($this->envelope($rows, $cursor) + ['events_cursor' => null, 'sources' => []]);
+        }
         $data = [];
         $next = null;
         foreach ($modules as $i => $module) {
@@ -238,6 +246,7 @@ class MonitoringController extends Controller
     public function item(Request $r, string $type, string $id)
     {
         [$c, $user] = $this->access->context($r);
+        abort_if(in_array($type, MonitoringAccess::LIVE, true), 404);
         abort_unless(in_array($type, $this->access->modules($r, $c), true), 404);
         $row = $this->records->query($c, $type)->where('id', $id)->first();
         abort_unless($row, 404);
@@ -250,7 +259,7 @@ class MonitoringController extends Controller
         [$captureId,$captureFingerprint]=$this->captureSource($c,$user);
         $state = DB::table('monitoring_capture_states')->where('connection_id', $captureId)->where('fingerprint', $captureFingerprint)->first();
         $attempt = DB::table('monitoring_capture_attempts')->where('connection_id', $captureId)->first();
-        return response()->json($this->envelope([['last_capture_attempt_at' => $attempt?->last_attempt_at, 'capture_error_code' => $attempt?->error_code, 'connection_expires_at' => $c->expires_at?->toIso8601String(), 'sources' => app(\App\Services\MonitoringHealth::class)->sources($this->access->modules($r, $c), $user), 'event_feed' => $state ? 'initialized' : 'not_configured', 'last_capture_at' => $state?->last_success_at, 'capture_status' => $attempt?->error_code ? 'error' : (!$state ? 'not_configured' : (\Carbon\Carbon::parse($state->last_success_at)->lt(now()->subMinutes(max(5, 2 * config('monitoring.capture.interval_minutes', 5)))) ? 'stale' : 'ok')), 'unavailable_sources' => ['accounting' => 'not_configured', 'hosting_domain_ssl' => 'unknown', 'repository_jobs' => 'unknown'], 'email_feed' => 'not_configured']]));
+        return response()->json($this->envelope([['live_modules' => array_values(array_intersect(MonitoringAccess::LIVE, MonitoringAccess::allowedModules($c, $user))), 'last_capture_attempt_at' => $attempt?->last_attempt_at, 'capture_error_code' => $attempt?->error_code, 'connection_expires_at' => $c->expires_at?->toIso8601String(), 'sources' => app(\App\Services\MonitoringHealth::class)->sources($this->access->modules($r, $c), $user), 'event_feed' => $state ? 'initialized' : 'not_configured', 'last_capture_at' => $state?->last_success_at, 'capture_status' => $attempt?->error_code ? 'error' : (!$state ? 'not_configured' : (\Carbon\Carbon::parse($state->last_success_at)->lt(now()->subMinutes(max(5, 2 * config('monitoring.capture.interval_minutes', 5)))) ? 'stale' : 'ok')), 'unavailable_sources' => ['accounting' => 'not_configured', 'hosting_domain_ssl' => 'unknown', 'repository_jobs' => 'unknown'], 'email_feed' => 'not_configured']]));
     }
 
     public function events(Request $r)
@@ -261,6 +270,7 @@ class MonitoringController extends Controller
         [$captureId,$fingerprint,$bindingFingerprint]=$this->captureSource($c,$user);
         $state = DB::table('monitoring_capture_states')->where('connection_id', $captureId)->first();
         abort_unless($state && $state->fingerprint === $fingerprint, $r->filled('cursor') ? 410 : 503, 'Registro eventi non inizializzato.');
+        abort_if(array_intersect($modules, MonitoringAccess::LIVE), 422);
         $binding = hash('sha256', json_encode([$bindingFingerprint, $modules, $state->generation]));
         $after = 0;
         if ($r->filled('cursor')) {

@@ -7069,7 +7069,21 @@ class CentroPageController extends Controller
         ];
     }
 
-    private function attendanceReportData(int $year, int $month, ?string $userId = null, ?string $teamId = null, ?string $from = null, ?string $to = null): array
+    public function monitoringHours(array $ids, string $from, string $to, bool $includeClosures): array
+    {
+        if (!$ids) return [];
+        $report = $this->attendanceReportData(2020, 1, from: $from, to: $to, auditIds: $ids, includeClosures: $includeClosures);
+
+        return $report['rows']->map(fn ($row) => [
+            'entity_type' => 'attendance_reports', 'entity_id' => $row['user_id'], 'name' => $row['name'],
+            'from' => $from, 'to' => $to, 'unit' => 'minutes',
+            'totals' => array_intersect_key($row['totals'], array_flip(['planned', 'ordinary', 'actual', 'vacation']))
+                + ($includeClosures ? ['closure_vacation' => array_sum(array_column($row['audit'], 'closure_vacation'))] : []),
+            'days' => $row['audit'],
+        ])->all();
+    }
+
+    private function attendanceReportData(int $year, int $month, ?string $userId = null, ?string $teamId = null, ?string $from = null, ?string $to = null, ?array $auditIds = null, bool $includeClosures = false): array
     {
         $year = max(2020, min(2100, $year));
         $month = max(1, min(12, $month));
@@ -7100,6 +7114,7 @@ class CentroPageController extends Controller
             ->where(function ($query) {
                 $query->whereNull('user_roles.role')->orWhere('user_roles.role', '!=', 'guest');
             })
+            ->when($auditIds !== null, fn ($query) => $query->whereIn('users.id', $auditIds))
             ->when($userId, fn ($query) => $query->where('users.id', $userId))
             ->when($teamId, fn ($query) => $query->where('profiles.manager_user_id', $teamId))
             ->orderBy('users.name')
@@ -7113,6 +7128,7 @@ class CentroPageController extends Controller
             ]);
 
         $absenceRows = DB::table('absence_requests')
+            ->when($auditIds !== null, fn ($query) => $query->whereIn('user_id', $auditIds))
             ->where('status', 'approved')
             ->whereDate('start_date', '<=', $end->toDateString())
             ->whereRaw('DATE(COALESCE(end_date, start_date)) >= ?', [$start->toDateString()])
@@ -7122,8 +7138,8 @@ class CentroPageController extends Controller
         $customCauses = DB::table('attendance_causes')->where('active', true)->orderBy('name')->get(['code', 'name', 'reduces_presence']);
 
         $closures = $attendance->closureDays($start->toDateString(), $end->toDateString(), $users->pluck('id')->all());
-        $rows = $users->map(function ($user, $index) use ($closures, $days, $absenceRows, $entryRows, $customCauses, $attendance, $settings) {
-            $dayValues = [];
+        $rows = $users->map(function ($user, $index) use ($auditIds, $includeClosures, $closures, $days, $absenceRows, $entryRows, $customCauses, $attendance, $settings) {
+            $dayValues = $audit = [];
             $totals = [
                 'ordinary' => 0,
                 'planned' => 0,
@@ -7164,6 +7180,11 @@ class CentroPageController extends Controller
                     if ($entry->cause === 'travel') {
                         $totals['travel'] += $entry->minutes;
                     }
+                }
+                if ($auditIds !== null) {
+                    $previousVacation = $totals['vacation'];
+                    $audit[$day['iso']] = ['planned' => $planned, 'holiday' => (bool) $day['holiday'], 'vacation' => 0]
+                        + ($includeClosures ? ['closure_vacation' => 0] : []);
                 }
                 if (! $planned) {
                     if ($day['holiday']) {
@@ -7238,6 +7259,7 @@ class CentroPageController extends Controller
                     $worked = $dayEntries->firstWhere('cause', 'adjustment')?->minutes ?? 0;
                     $vacation = max(0, $workMinutes - $worked);
                     $totals['vacation'] += $vacation;
+                    if ($includeClosures) $audit[$day['iso']]['closure_vacation'] = $vacation;
                     $workMinutes -= $vacation;
                     if ($vacation > 0) {
                         $label = $label && ! str_ends_with($label, 'FER') ? 'FER / '.Str::afterLast($label, ' ') : 'FER';
@@ -7248,6 +7270,10 @@ class CentroPageController extends Controller
                     $totals['smart_working'] += $planned;
                 }
 
+                if ($auditIds !== null) {
+                    $audit[$day['iso']]['vacation'] = $totals['vacation'] - $previousVacation;
+                    $audit[$day['iso']]['ordinary'] = $workMinutes;
+                }
                 $totals['ordinary'] += $workMinutes;
                 $adjustment = $dayEntries->firstWhere('cause', 'adjustment');
                 $worked = $date->toDateString() <= now('Europe/Rome')->toDateString() ? ($adjustment?->minutes ?? $workMinutes) : 0;
@@ -7263,6 +7289,7 @@ class CentroPageController extends Controller
                 'name' => $user->full_name ?: $user->name,
                 'employee_code' => $user->employee_code ?: str_pad((string) ($index + 1), 4, '0', STR_PAD_LEFT),
                 'days' => $dayValues,
+                ...($auditIds !== null ? ['audit' => $audit] : []),
                 'totals' => $totals,
                 'total_labels' => collect($totals)->map(fn ($minutes) => $this->formatAttendanceMinutes($minutes))->all(),
             ];

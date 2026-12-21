@@ -137,6 +137,44 @@ class AiMonitoringTest extends TestCase
         $this->getJson("$base/snapshot?modules=clients&parent_client_id=$clients[1]")->assertOk()->assertJsonCount(0,'data');
     }
 
+    public function test_live_attendance_mcp_is_scoped_and_uses_report_minutes(): void
+    {
+        $owner = $this->user('superadmin');
+        $other = $this->user();
+        DB::table('profiles')->insert([
+            'id' => Str::uuid(), 'user_id' => $owner->id, 'weekly_hours' => 20,
+            'work_schedule' => json_encode(['tuesday' => 0, 'wednesday' => 6]),
+        ]);
+        $this->actingAs($owner)->post(route('attendance.holidays.store'), [
+            'day' => '2026-10-08', 'name' => 'Festività',
+        ])->assertSessionHasNoErrors();
+        $this->post(route('attendance.closures.store'), [
+            'start_day' => '2026-10-06', 'end_day' => '2026-10-08',
+        ])->assertSessionHasNoErrors();
+        $id = $this->create($owner, 'Ore', ['closures', 'attendance_reports']);
+        $token = $this->parityToken($owner, $id);
+        $read = function ($args) use ($token) {
+            $result = $this->rpc($token, 'tools/call', ['name' => 'centro_monitoring_snapshot', 'arguments' =>
+                $args + ['from' => '2026-10-06', 'to' => '2026-10-08']])->assertOk();
+            $this->assertEmpty($result->json('result.isError'));
+            return json_decode($result->json('result.content.0.text'), true, flags: JSON_THROW_ON_ERROR);
+        };
+        $first = $read(['modules' => 'closures', 'limit' => 1]);
+        $this->assertSame('2026-10-07', $read(['modules' => 'closures', 'limit' => 1, 'cursor' => $first['next_cursor']])['data'][0]['day']);
+        $rows = $read(['modules' => 'attendance_reports'])['data'];
+        $this->assertCount(1, $rows);
+        $this->assertSame($owner->id, $rows[0]['entity_id']);
+        $this->assertSame(360, $rows[0]['totals']['closure_vacation']);
+        $this->assertSame(360, $rows[0]['totals']['vacation']);
+        $this->assertSame([0,360,0], array_column($rows[0]['days'], 'vacation'));
+        $this->assertArrayNotHasKey('sickness', $rows[0]['totals']);
+        $this->assertSame([], $read(['modules' => 'attendance_reports', 'person' => $other->id])['data']);
+        $this->assertSame([], $read([])['data']);
+        $access = app(AiMonitoringAccess::class);
+        $this->assertEmpty(array_intersect(['closures', 'attendance_reports'],
+            \App\Services\MonitoringAccess::allowedModules($access->ownerContext($other->id), $other->id)));
+    }
+
     public function test_team_directory_is_limited_to_explicit_user_scope(): void
     {
         $owner = $this->user('superadmin');

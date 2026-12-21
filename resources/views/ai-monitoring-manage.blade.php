@@ -5,7 +5,7 @@
 @endsection
 @section('content')
 @php
-    $moduleLabels = ['clients'=>'Clienti','projects'=>'Progetti','tasks'=>'Task','calendar'=>'Calendario','holidays'=>'Festività','availability'=>'Disponibilità','requests'=>'Richieste clienti','inventory'=>'Inventario','comments'=>'Commenti','notifications'=>'Notifiche','services'=>'Servizi','documents'=>'Documenti','airmail'=>'Airmail','video'=>'Conversioni video','smtp'=>'SMTP','smtp_tests'=>'Test SMTP','testing_sites'=>'Siti di test','ai_agency'=>'Agenzia AI','backups'=>'Backup','report_sync'=>'Sincronizzazione report','editorial'=>'Editoriale','licenses'=>'Licenze','password_summary'=>'Riepilogo password','wordpress'=>'WordPress','figma'=>'Figma','project_files'=>'Documenti di progetto','client_contacts'=>'Contatti clienti','project_sections'=>'Fasi di progetto','team_directory'=>'Rubrica aziendale','ongoing'=>'Continuative senza progetto','subtasks'=>'Sottoattività aggiuntive','unlinked_requests'=>'Richieste da associare','drive'=>'Allegati Drive'];
+    $moduleLabels = ['clients'=>'Clienti','projects'=>'Progetti','tasks'=>'Task','calendar'=>'Calendario','closures'=>'Chiusure aziendali','attendance_reports'=>'Report presenze e ferie (ore)','holidays'=>'Festività','availability'=>'Disponibilità','requests'=>'Richieste clienti','inventory'=>'Inventario','comments'=>'Commenti','notifications'=>'Notifiche','services'=>'Servizi','documents'=>'Documenti','airmail'=>'Airmail','video'=>'Conversioni video','smtp'=>'SMTP','smtp_tests'=>'Test SMTP','testing_sites'=>'Siti di test','ai_agency'=>'Agenzia AI','backups'=>'Backup','report_sync'=>'Sincronizzazione report','editorial'=>'Editoriale','licenses'=>'Licenze','password_summary'=>'Riepilogo password','wordpress'=>'WordPress','figma'=>'Figma','project_files'=>'Documenti di progetto','client_contacts'=>'Contatti clienti','project_sections'=>'Fasi di progetto','team_directory'=>'Rubrica aziendale','ongoing'=>'Continuative senza progetto','subtasks'=>'Sottoattività aggiuntive','unlinked_requests'=>'Richieste da associare','drive'=>'Allegati Drive'];
     $active = $connections->filter(fn($c)=>!$c->revoked_at && (!$c->expires_at || \Carbon\Carbon::parse($c->expires_at)->isFuture()))->count();
 @endphp
 @if($errors->any())<div class="surface monitoring-card text-sm text-red-600" role="alert"><strong>Controlla i dati inseriti</strong><ul class="mt-2 list-disc pl-5">@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
@@ -107,7 +107,7 @@
                     </div>
                 @endforeach
             </div>
-            @if($superadmin)<label class="monitoring-check mt-4"><input type="checkbox" name="team_all" value="1" @checked($policy['users']['all']??false)> Metadati team autorizzati (altrimenti solo personali)</label>@endif
+            @if($superadmin)<label class="monitoring-check mt-4"><input type="checkbox" name="team_all" value="1" @checked($policy['users']['all']??false)> Tutto il team per i moduli selezionati, inclusi eventuali report presenze (altrimenti solo dati personali)</label>@endif
         </fieldset>
         @unless($row)
         <label class="monitoring-check"><input type="checkbox" name="mcp_only" value="1" checked> Solo MCP con OAuth. Deseleziona per abilitare anche il portale privato.</label>
