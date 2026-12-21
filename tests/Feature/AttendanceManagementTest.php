@@ -682,6 +682,80 @@ class AttendanceManagementTest extends TestCase
         $this->actingAs($admin)->put('/attendance/balances/'.$admin->id, ['year' => 2026])->assertNotFound();
     }
 
+    public function test_closure_counts_only_scheduled_hours_and_updates_all_reports(): void
+    {
+        $admin = User::factory()->create();
+        $employee = User::factory()->create();
+        $this->role($admin, 'superadmin');
+        $this->role($employee, 'editor');
+        DB::table('profiles')->insert([
+            'id' => Str::uuid(), 'user_id' => $employee->id, 'weekly_hours' => 20,
+            'work_schedule' => json_encode(['tuesday' => 0, 'wednesday' => 6]),
+        ]);
+        $this->actingAs($admin)->post(route('attendance.holidays.store'), [
+            'day' => '2026-10-08', 'name' => 'Festività',
+        ])->assertSessionHasNoErrors();
+        $this->post(route('attendance.closures.store'), [
+            'start_day' => '2026-10-05', 'end_day' => '2026-10-11',
+        ])->assertSessionHasNoErrors();
+        $this->assertDatabaseCount('absence_requests', 0);
+        $range = ['from' => '2026-10-05', 'to' => '2026-10-11', 'user_id' => $employee->id];
+        $url = route('absences.index', $range + ['tab' => 'reports']);
+        $this->get($url)->assertOk()->assertInertia(fn ($page) => $page
+            ->where('attendanceReport.rows.0.totals.vacation', 840)
+            ->where('attendanceReport.rows.0.totals.ordinary', 0)
+            ->where('attendanceReport.rows.0.totals.actual', 0)
+            ->where('attendanceReport.rows.0.days.2026-10-07', 'FER')
+            ->where('attendanceReport.rows.0.days.2026-10-08', ''));
+        foreach (['csv', 'xlsx', 'pdf'] as $format) {
+            $response = $this->get(route('absences.reports.export', $range + ['format' => $format]))->assertOk();
+            if ($format === 'csv') {
+                $csv = file_get_contents($response->baseResponse->getFile()->getPathname());
+                $this->assertStringContainsString('14h', $csv);
+                $this->assertStringContainsString('FER', $csv);
+            }
+        }
+        $this->delete(route('attendance.closures.destroy', DB::table('attendance_closures')->value('batch_id')))->assertRedirect();
+        $this->get($url)->assertInertia(fn ($page) => $page->where('attendanceReport.rows.0.totals.vacation', 0));
+    }
+
+    public function test_closure_permissions_overlap_calendar_and_approved_absences(): void
+    {
+        $this->travelTo(Carbon::parse('2026-10-05 12:00', 'Europe/Rome'));
+        $admin = User::factory()->create();
+        $employee = User::factory()->create();
+        $this->role($admin, 'superadmin');
+        $this->role($employee, 'admin');
+        DB::table('profiles')->insert(['id' => Str::uuid(), 'user_id' => $employee->id, 'smartworking_day' => 'monday']);
+        $url = route('attendance.closures.store');
+        $day = ['start_day' => '2026-10-05'];
+        $this->actingAs($employee)->post($url, $day)->assertForbidden();
+        $this->actingAs($admin)->post($url, $day)->assertSessionHasNoErrors();
+        $id = DB::table('attendance_closures')->value('batch_id');
+        $this->post($url, ['start_day' => '2026-10-04', 'end_day' => '2026-10-05'])->assertSessionHasErrors('start_day');
+        $this->assertDatabaseCount('attendance_closures', 1);
+        $this->patch(route('attendance.closures.update', $id), $day + ['name' => 'Ponte'])->assertSessionHasNoErrors();
+        $this->get(route('absences.index'))->assertInertia(fn ($page) => $page
+            ->where('attendanceClosures.0.name', 'Ponte')->has('absenceTodayRequests', 2)
+            ->where('attendanceAvailability.0.available', 0)->where('attendanceAvailability.0.smart', 0));
+        $events = collect(app(AttendanceService::class)->calendarEvents($employee->id, false, false, '2026-10-05', '2026-10-05'));
+        $this->assertSame(0, $events->firstWhere('type', 'presence_summary')['present']);
+        $this->assertCount(1, $events->where('type', 'vacation'));
+        $report = route('absences.index', ['tab' => 'reports', 'from' => '2026-10-05', 'to' => '2026-10-05', 'user_id' => $employee->id]);
+        $request = $this->absence($employee);
+        foreach (['vacation' => 480, 'sickness' => 0, 'permission' => 360, 'smart_working' => 480] as $type => $minutes) {
+            DB::table('absence_requests')->where('id', $request)->update([
+                'type' => $type, 'status' => 'approved', 'start_time' => $type === 'permission' ? '09:00' : null,
+                'end_time' => $type === 'permission' ? '11:00' : null,
+            ]);
+            $this->get($report)->assertInertia(fn ($page) => $page
+                ->where('attendanceReport.rows.0.totals.vacation', $minutes)
+                ->where('attendanceReport.rows.0.totals.smart_working', 0));
+        }
+        $this->actingAs($employee)->delete(route('attendance.closures.destroy', $id))->assertForbidden();
+        $this->assertDatabaseCount('absence_requests', 1);
+    }
+
     private function role(User $user, string $role): void
     {
         DB::table('user_roles')->insert(['id' => (string) Str::uuid(), 'user_id' => $user->id, 'role' => $role]);

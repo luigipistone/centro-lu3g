@@ -1,4 +1,5 @@
 <script setup>
+import AttendanceClosures from '@/Components/AttendanceClosures.vue';
 import { matchesSearch } from '@/utils/search';
 import GoogleCalendarPanel from '@/Components/GoogleCalendarPanel.vue';
 import TeamleaderPanel from '@/Components/TeamleaderPanel.vue';
@@ -120,6 +121,7 @@ const props = defineProps({
     archiveRequests: Array,
     attendanceSettings: Object,
     attendanceHolidays: Array,
+    attendanceClosures: Array,
     attendanceEntries: Array,
     attendanceEntryCount: Number,
     attendanceAvailability: Array,
@@ -2228,6 +2230,7 @@ const absenceTodayRows = computed(() => (props.absenceTodayRequests || [])
 const smartworkingDayKeys = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 const smartworkingTodayKey = computed(() => smartworkingDayKeys[new Date().getDay()]);
 const smartworkingTodayRows = computed(() => (props.attendanceTeamUsers || [])
+    .filter(user => !(props.absenceTodayRequests || []).some(row => row.closure && row.user_id === user.id))
     .filter((user) => user.smartworking_day === smartworkingTodayKey.value || (props.absenceTodayRequests || []).some((row) => row.user_id === user.id && row.type === 'smart_working' && isAbsenceActiveOn(row, absenceTodayIso.value)))
     .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''))));
 
@@ -2248,6 +2251,7 @@ function isAbsenceActiveOn(row, day) {
 }
 
 function absenceExtraInfo(row) {
+    if (row.closure) return 'Chiusura aziendale';
     if (['permission', 'late'].includes(row.type) && (row.start_time || row.end_time)) {
         return `${String(row.start_time || '--:--').slice(0, 5)} - ${String(row.end_time || '--:--').slice(0, 5)}`;
     }
@@ -2695,6 +2699,7 @@ const attendanceEventMeta = {
     other: ['Non disponibile', 'bg-gray-100 text-gray-700'],
 };
 function attendanceEventLabel(event) {
+    if (event.closure) return 'Ferie · Chiusura aziendale';
     return event.type === 'sickness' && isSuperadmin.value ? 'Malattia' : (attendanceEventMeta[event.type]?.[0] || 'Non disponibile');
 }
 function calendarAttendanceForDay(date) {
@@ -5500,7 +5505,7 @@ function calendarDayStyle(sectionMonth, cell) {
         <div v-else-if="section === 'absences'" class="py-8">
             <div class="mx-auto max-w-[1600px] space-y-6 px-4 sm:px-6 lg:px-8">
                 <div class="surface flex flex-nowrap gap-2 overflow-x-auto p-2 sm:flex-wrap sm:overflow-visible">
-                    <button v-for="tab in [{ value: 'overview', label: 'Richieste', icon: CalendarX2 }, ...(canViewAbsencePresence ? [{ value: 'presence', label: 'Disponibilità e presenze', icon: CalendarDays }] : []), ...(canViewAbsenceReports ? [{ value: 'reports', label: 'Report e dati', icon: FileText }] : []), ...(isSuperadmin ? [{ value: 'rules', label: 'Regole', icon: Settings }] : [])]" :key="tab.value" type="button" :class="['settings-tab inline-flex items-center gap-2', absenceWorkspaceTab === tab.value ? 'settings-tab-active' : '']" :aria-current="absenceWorkspaceTab === tab.value ? 'page' : undefined" @click="absenceWorkspaceTab = tab.value"><component :is="tab.icon" class="h-4 w-4 shrink-0" :stroke-width="1.7" />{{ tab.label }}</button>
+                    <button v-for="tab in [{ value: 'overview', label: 'Richieste', icon: CalendarX2 }, ...(canViewAbsencePresence ? [{ value: 'presence', label: 'Disponibilità e presenze', icon: CalendarDays }] : []), ...(canViewAbsenceReports ? [{ value: 'reports', label: 'Report e dati', icon: FileText }] : []), ...(isSuperadmin ? [{ value: 'rules', label: 'Regole', icon: Settings }, { value: 'closures', label: 'Chiusure aziendali', icon: CalendarX2 }] : [])]" :key="tab.value" type="button" :class="['settings-tab inline-flex items-center gap-2', absenceWorkspaceTab === tab.value ? 'settings-tab-active' : '']" :aria-current="absenceWorkspaceTab === tab.value ? 'page' : undefined" @click="absenceWorkspaceTab = tab.value"><component :is="tab.icon" class="h-4 w-4 shrink-0" :stroke-width="1.7" />{{ tab.label }}</button>
                 </div>
                 <template v-if="absenceWorkspaceTab === 'overview'">
                 <div class="grid gap-6 lg:grid-cols-2">
@@ -5516,10 +5521,10 @@ function calendarDayStyle(sectionMonth, cell) {
                             </span>
                         </div>
                         <div v-if="absenceTodayRows.length" class="grid gap-3 sm:grid-cols-2">
-                            <Link
+                            <component :is="row.closure ? 'div' : Link"
                                 v-for="row in absenceTodayRows"
                                 :key="row.id"
-                                :href="route('absences.show', row.id)"
+                                :href="row.closure ? undefined : route('absences.show', row.id)"
                                 class="group flex min-h-[92px] items-center gap-3 rounded-[var(--radius)] border border-gray-100 bg-white/72 p-3 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:border-indigo-100 hover:bg-white hover:shadow-[0_16px_38px_rgba(15,23,42,0.09)]"
                             >
                                 <UserAvatar :user="absenceUser(row)" size="md" />
@@ -5534,7 +5539,7 @@ function calendarDayStyle(sectionMonth, cell) {
                                         </span>
                                     </div>
                                 </div>
-                            </Link>
+                            </component>
                         </div>
                         <p v-else class="rounded-[var(--radius)] border border-dashed border-gray-200 bg-white/60 px-4 py-6 text-sm text-gray-500">
                             Nessuna persona assente oggi.
@@ -5692,7 +5697,8 @@ function calendarDayStyle(sectionMonth, cell) {
                             <div v-for="day in visibleAttendanceWeek" :key="day.date" class="rounded-[var(--radius-sm)] border border-gray-100 bg-gray-50/60 p-3">
                                 <p class="text-xs font-semibold text-gray-500">{{ dateIt(day.date) }}</p>
                                 <p class="mt-1 text-sm font-semibold text-gray-900">{{ day.available }}/{{ day.planned }} disponibili</p>
-                                <p class="text-xs text-gray-500">{{ day.smart }} smart</p>
+                                <p v-if="day.closure" class="text-xs font-medium text-[hsl(var(--primary-app))]">Chiusura aziendale</p>
+                                <p v-else class="text-xs text-gray-500">{{ day.smart }} smart</p>
                             </div>
                         </div>
                     </section>
@@ -5732,6 +5738,7 @@ function calendarDayStyle(sectionMonth, cell) {
                     :teams="attendanceTeams"
                     :is-superadmin="isSuperadmin"
                 />
+                <AttendanceClosures v-if="isSuperadmin && absenceWorkspaceTab === 'closures'" :closures="attendanceClosures" />
                 <template v-if="isSuperadmin && absenceWorkspaceTab === 'rules'">
                     <div class="grid items-stretch gap-6 lg:grid-cols-2">
                     <section class="surface h-full p-5">

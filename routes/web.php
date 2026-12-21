@@ -263,6 +263,9 @@ Route::middleware('auth')->group(function () {
     Route::patch('/absences/{id}/revocation', [CentroPageController::class, 'decideAbsenceRevocation'])->name('absences.revocation.decide');
     Route::delete('/absences/{id}', [CentroPageController::class, 'destroyAbsence'])->name('absences.destroy');
     Route::put('/attendance/settings', [CentroPageController::class, 'updateAttendanceSettings'])->name('attendance.settings.update');
+    Route::post('/attendance/closures', [CentroPageController::class, 'saveAttendanceClosure'])->name('attendance.closures.store');
+    Route::patch('/attendance/closures/{batch}', [CentroPageController::class, 'saveAttendanceClosure'])->name('attendance.closures.update');
+    Route::delete('/attendance/closures/{batch}', [CentroPageController::class, 'destroyAttendanceClosure'])->name('attendance.closures.destroy');
     Route::post('/attendance/holidays', [CentroPageController::class, 'storeAttendanceHoliday'])->name('attendance.holidays.store');
     Route::patch('/attendance/holidays/{id}', [CentroPageController::class, 'updateAttendanceHoliday'])->name('attendance.holidays.update');
     Route::delete('/attendance/holidays/{id}', [CentroPageController::class, 'destroyAttendanceHoliday'])->name('attendance.holidays.destroy');

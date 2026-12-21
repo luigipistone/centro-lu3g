@@ -105,11 +105,57 @@ class AttendanceService
             return max(0, (int) round((float) $scheduled * 60));
         }
 
-        if ($profile?->weekly_hours) {
+        if (is_numeric($profile?->weekly_hours)) {
             return max(0, (int) round(((float) $profile->weekly_hours * 60) / max(1, count($settings['working_days']))));
         }
 
+        if ($profile?->part_time && $profile->part_time_percentage) {
+            return (int) round($settings['default_daily_minutes'] * $profile->part_time_percentage / 100);
+        }
+
         return (int) $settings['default_daily_minutes'];
+    }
+
+    // Keep closures separate from holidays: their scheduled hours still count as planned.
+    public function closureDays(string $from, string $to, ?array $ids = null, ?string $manager = null): array
+    {
+        $dates = DB::table('attendance_closures')->whereBetween('day', [$from, $to])->pluck('day');
+        if ($dates->isEmpty()) {
+            return [];
+        }
+
+        $settings = $this->settings();
+        $users = DB::table('users as u')->leftJoin('profiles as p', 'p.user_id', '=', 'u.id')
+            ->leftJoin('user_roles as r', 'r.user_id', '=', 'u.id')
+            ->where(fn ($q) => $q->whereNull('r.role')->orWhere('r.role', '!=', 'guest'))
+            ->where('u.account_status', 'active')
+            ->when($ids !== null, fn ($q) => $q->whereIn('u.id', $ids))
+            ->when($manager, fn ($q) => $q->where('p.manager_user_id', $manager))
+            ->get(['u.id', 'u.name', 'p.avatar_url', 'p.hire_date', 'p.termination_date',
+                'p.weekly_hours', 'p.work_schedule', 'p.part_time', 'p.part_time_percentage']);
+        $holidays = $this->calendarHolidays($from, $to);
+        $result = [];
+        foreach ($dates as $date) {
+            $day = Carbon::parse($date);
+            $this->holidayCache[$date] = isset($holidays[$date]);
+            foreach ($users as $user) {
+                if (($user->hire_date && $date < $user->hire_date) || ($user->termination_date && $date > $user->termination_date)) {
+                    continue;
+                }
+                $this->profileCache[$user->id] = $user;
+                $minutes = $this->workingMinutes($user->id, $day, $settings);
+                if ($minutes > 0) {
+                    $result[$date][$user->id] = (object) [
+                        'id' => "closure-$date-$user->id", 'closure' => true, 'user_id' => $user->id,
+                        'user_name' => $user->name, 'user_avatar_url' => $user->avatar_url,
+                        'start_date' => $date, 'end_date' => $date, 'start_time' => null, 'end_time' => null,
+                        'type' => 'vacation', 'status' => 'approved', 'minutes' => $minutes,
+                    ];
+                }
+            }
+        }
+
+        return $result;
     }
 
     public function calendarEvents(string $viewerId, bool $isSuperadmin, bool $isManager, string $from, string $to): array
@@ -122,9 +168,10 @@ class AttendanceService
             ->when($userIds, fn ($query) => $query->whereIn('u.id', $userIds))->pluck('u.id');
         $requests = DB::table('absence_requests as a')->join('users as u', 'u.id', '=', 'a.user_id')
             ->where('a.status', 'approved')
-            ->whereDate('a.start_date', '<=', $to)->whereDate('a.end_date', '>=', $from)
+            ->whereDate('a.start_date', '<=', $to)->whereRaw('DATE(COALESCE(a.end_date, a.start_date)) >= ?', [$from])
             ->when($userIds, fn ($query) => $query->whereIn('a.user_id', $userIds))
             ->get(['a.id', 'a.user_id', 'a.type', 'a.cause_code', 'a.start_date', 'a.end_date', 'a.start_time', 'a.end_time', 'u.name']);
+        $closures = $this->closureDays($from, $to, $users->all());
         $absenceDays = [];
         foreach ($requests as $request) {
             if (in_array($request->type, ['smart_working', 'travel'], true) || ($request->start_time && $request->end_time)) {
@@ -138,11 +185,21 @@ class AttendanceService
         $settings = $this->settings();
         foreach (CarbonPeriod::create($from, $to) as $day) {
             $date = $day->toDateString();
+            foreach ($closures[$date] ?? [] as $id => $row) {
+                if (! isset($absenceDays[$date][$id])) {
+                    $events[] = ['id' => $row->id, 'date' => $date, 'user_id' => $id, 'user_name' => $row->user_name,
+                        'type' => 'vacation', 'closure' => true, 'time' => null, 'cause_code' => null];
+                    $absenceDays[$date][$id] = true;
+                }
+            }
             $present = $users->filter(fn ($id) => $this->workingMinutes($id, $day, $settings) > 0 && ! isset($absenceDays[$date][$id]))->count();
             $events[] = ['date' => $date, 'type' => 'presence_summary', 'present' => $present];
         }
         foreach ($requests as $request) {
             foreach (CarbonPeriod::create(max($request->start_date, $from), min($request->end_date ?: $request->start_date, $to)) as $day) {
+                if (isset($closures[$day->toDateString()][$request->user_id]) && in_array($request->type, ['smart_working', 'travel'], true)) {
+                    continue;
+                }
                 $events[] = [
                     'id' => $request->id,
                     'date' => $day->toDateString(),
@@ -161,10 +218,14 @@ class AttendanceService
     public function availability(string $viewerId, bool $isSuperadmin, int $days = 14): array
     {
         $users = DB::table('users as u')->join('profiles as p', 'p.user_id', '=', 'u.id')
+            ->leftJoin('user_roles as r', 'r.user_id', '=', 'u.id')
+            ->where('u.account_status', 'active')
+            ->where(fn ($query) => $query->whereNull('r.role')->orWhere('r.role', '!=', 'guest'))
             ->when(! $isSuperadmin, fn ($query) => $query->where('p.manager_user_id', $viewerId))
             ->get(['u.id', 'u.name', 'p.smartworking_day', 'p.smartworking_days']);
         $start = now('Europe/Rome')->startOfWeek();
         $end = $start->copy()->addDays($days - 1);
+        $closures = $this->closureDays($start->toDateString(), $end->toDateString(), $users->pluck('id')->all());
         $absences = DB::table('absence_requests')->where('status', 'approved')->whereDate('start_date', '<=', $end->toDateString())
             ->whereRaw('DATE(COALESCE(end_date, start_date)) >= ?', [$start->toDateString()])
             ->whereIn('user_id', $users->pluck('id'))->get();
@@ -177,6 +238,9 @@ class AttendanceService
                     continue;
                 }
                 $planned++;
+                if (isset($closures[$day->toDateString()][$user->id])) {
+                    continue;
+                }
                 $absence = $absences->first(fn ($row) => $row->user_id === $user->id && $row->start_date <= $day->toDateString() && ($row->end_date ?: $row->start_date) >= $day->toDateString());
                 if (! $absence || in_array($absence->type, ['smart_working', 'travel'], true)) {
                     $available++;
@@ -188,7 +252,7 @@ class AttendanceService
             }
             $result[] = [
                 'date' => $day->toDateString(), 'planned' => $planned, 'available' => $available,
-                'smart' => $smart,
+                'smart' => $smart, 'closure' => isset($closures[$day->toDateString()]),
             ];
         }
 

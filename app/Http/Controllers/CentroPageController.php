@@ -523,7 +523,7 @@ class CentroPageController extends Controller
 
         $today = now('Europe/Rome')->toDateString();
 
-        return DB::table('absence_requests')
+        $rows = DB::table('absence_requests')
             ->leftJoin('users', 'users.id', '=', 'absence_requests.user_id')
             ->leftJoin('profiles', 'profiles.user_id', '=', 'users.id')
             ->where('absence_requests.status', 'approved')
@@ -532,7 +532,7 @@ class CentroPageController extends Controller
             ->whereRaw('DATE(COALESCE(absence_requests.end_date, absence_requests.start_date)) >= ?', [$today])
             ->orderBy('users.name')
             ->get([
-                'absence_requests.id',
+                'absence_requests.id', 'absence_requests.user_id',
                 'absence_requests.type',
                 'absence_requests.status',
                 'absence_requests.start_time',
@@ -548,6 +548,8 @@ class CentroPageController extends Controller
 
                 return $row;
             });
+
+        return $this->withTodayClosures($request, $rows);
     }
 
     private function dashboardTodaySmartworkingRows(Request $request)
@@ -560,7 +562,9 @@ class CentroPageController extends Controller
 
         $today = now('Europe/Rome')->toDateString();
 
+        $closures = $this->todayClosures($request);
         return DB::table('users')
+            ->whereNotIn('users.id', array_keys($closures))
             ->leftJoin('profiles', 'profiles.user_id', '=', 'users.id')
             ->when($this->currentUserRole($request) === 'admin', fn ($query) => $query->where('profiles.manager_user_id', $request->user()->id))
             ->where(function ($query) use ($todayKey, $today) {
@@ -702,6 +706,7 @@ class CentroPageController extends Controller
                 ->get()
                 ->map(fn ($row) => $this->safeAbsenceRow($request, $row));
 
+            $absenceTodayRequests = $this->withTodayClosures($request, $absenceTodayRequests);
             $absenceStatus = $request->query('status', 'all');
             if (! in_array($absenceStatus, ['all', 'pending', 'approved', 'rejected', 'needs_info', 'revocation_pending'], true)) {
                 $absenceStatus = 'all';
@@ -925,6 +930,9 @@ class CentroPageController extends Controller
                 now('Europe/Rome')->subMonths(2)->startOfMonth()->toDateString(), now('Europe/Rome')->addMonths(2)->endOfMonth()->toDateString(),
             ) : [],
             'attendanceSettings' => $section === 'absences' ? app(AttendanceService::class)->settings() : null,
+            'attendanceClosures' => $section === 'absences' && $this->currentUserRole($request) === 'superadmin'
+                ? DB::table('attendance_closures')->selectRaw('batch_id, name, min(day) as start_day, max(day) as end_day')
+                    ->groupBy('batch_id', 'name')->orderByDesc('start_day')->get() : [],
             'attendanceHolidays' => $section === 'absences' ? DB::table('attendance_holidays')->orderBy('day')->get() : [],
             'taskHolidayRanges' => in_array($section, ['tasks', 'calendar'], true)
                 ? app(AttendanceService::class)->holidayRanges(now()->subYear()->toDateString(), now()->addYears(5)->toDateString()) : [],
@@ -1347,6 +1355,70 @@ class CentroPageController extends Controller
         ]);
 
         return back()->with('status', 'Regole presenze aggiornate.');
+    }
+
+    public function saveAttendanceClosure(Request $request, ?string $batch = null): RedirectResponse
+    {
+        $this->ensureSuperadmin($request);
+        $data = $request->validate([
+            'name' => ['nullable', 'string', 'max:120'],
+            'start_day' => ['required', 'date_format:Y-m-d'],
+            'end_day' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:start_day'],
+        ]);
+        $from = $data['start_day'];
+        $to = $data['end_day'] ?? $from;
+        if (Carbon::parse($from)->diffInDays($to) > 365) {
+            throw ValidationException::withMessages(['end_day' => 'Seleziona al massimo 366 giorni.']);
+        }
+        $id = $batch ?? (string) Str::uuid();
+        $rows = [];
+        foreach (CarbonPeriod::create($from, $to) as $day) {
+            $rows[] = ['batch_id' => $id, 'day' => $day->toDateString(),
+                'name' => ($data['name'] ?? null) ?: 'Chiusura aziendale', 'created_by' => $request->user()->id,
+                'created_at' => now(), 'updated_at' => now()];
+        }
+        try {
+            DB::transaction(function () use ($batch, $rows) {
+                if ($batch) {
+                    abort_unless(DB::table('attendance_closures')->where('batch_id', $batch)->delete(), 404);
+                }
+                foreach (array_chunk($rows, 100) as $chunk) {
+                    DB::table('attendance_closures')->insert($chunk);
+                }
+            });
+        } catch (\Illuminate\Database\UniqueConstraintViolationException) {
+            throw ValidationException::withMessages(['start_day' => 'Il periodo include giorni già assegnati a un’altra chiusura.']);
+        }
+
+        return back()->with('status', 'Chiusura aziendale salvata.');
+    }
+
+    public function destroyAttendanceClosure(Request $request, string $batch): RedirectResponse
+    {
+        $this->ensureSuperadmin($request);
+        abort_unless(DB::table('attendance_closures')->where('batch_id', $batch)->delete(), 404);
+
+        return back()->with('status', 'Chiusura rimossa. Le richieste individuali restano invariate.');
+    }
+
+    private function todayClosures(Request $request): array
+    {
+        $date = now('Europe/Rome')->toDateString();
+        $role = $this->currentUserRole($request);
+        $ids = in_array($role, ['admin', 'superadmin'], true) ? null : [$request->user()->id];
+
+        return app(AttendanceService::class)->closureDays($date, $date, $ids,
+            $role === 'admin' ? $request->user()->id : null)[$date] ?? [];
+    }
+
+    private function withTodayClosures(Request $request, $rows)
+    {
+        $closures = $this->todayClosures($request);
+        if (! $closures) {
+            return $rows;
+        }
+        $rows = $rows->reject(fn ($row) => isset($closures[$row->user_id]) && in_array($row->type, ['smart_working', 'travel'], true));
+        return $rows->concat(array_diff_key($closures, $rows->keyBy('user_id')->all()))->values();
     }
 
     public function storeAttendanceHoliday(Request $request): RedirectResponse
@@ -4849,12 +4921,21 @@ class CentroPageController extends Controller
             ->whereDate('end_date', '>=', $yearStart)
             ->get(['type', 'start_date', 'end_date', 'start_time', 'end_time']);
 
-        $absenceDays = $absenceRows->sum(function ($absence) use ($yearStart) {
+        $closureDays = app(AttendanceService::class)->closureDays($yearStart, substr($yearStart, 0, 4).'-12-31', [$userId]);
+        $absenceDays = count($closureDays) + $absenceRows->sum(function ($absence) use ($yearStart, $closureDays) {
             $start = max($absence->start_date, $yearStart);
             $end = $absence->end_date ?: $absence->start_date;
             $startDate = Carbon::parse($start)->startOfDay();
             $endDate = Carbon::parse($end)->startOfDay();
             $days = max(1, $startDate->diffInDays($endDate) + 1);
+            foreach ($closureDays as $date => $_) {
+                if ($date >= $start && $date <= $end) {
+                    $days--;
+                }
+            }
+            if ($days <= 0) {
+                return 0;
+            }
 
             if ($absence->start_time && $absence->end_time && $startDate->equalTo($endDate)) {
                 return round(max(0.25, Carbon::parse($absence->start_time)->diffInMinutes(Carbon::parse($absence->end_time)) / 480), 2);
@@ -7001,7 +7082,6 @@ class CentroPageController extends Controller
         }
         $attendance = app(AttendanceService::class);
         $settings = $attendance->settings();
-        $holidays = collect();
         $holidays = collect($attendance->calendarHolidays($start->toDateString(), $end->toDateString()));
         $days = collect(CarbonPeriod::create($start, $end))->map(fn ($day) => [
             'iso' => $day->toDateString(),
@@ -7039,7 +7119,8 @@ class CentroPageController extends Controller
             ->whereIn('user_id', $users->pluck('id'))->get()->groupBy('user_id');
         $customCauses = DB::table('attendance_causes')->where('active', true)->orderBy('name')->get(['code', 'name', 'reduces_presence']);
 
-        $rows = $users->map(function ($user, $index) use ($days, $absenceRows, $entryRows, $customCauses, $attendance, $settings) {
+        $closures = $attendance->closureDays($start->toDateString(), $end->toDateString(), $users->pluck('id')->all());
+        $rows = $users->map(function ($user, $index) use ($closures, $days, $absenceRows, $entryRows, $customCauses, $attendance, $settings) {
             $dayValues = [];
             $totals = [
                 'ordinary' => 0,
@@ -7060,6 +7141,7 @@ class CentroPageController extends Controller
             foreach ($customCauses as $cause) {
                 $totals['custom:'.$cause->code] = 0;
             }
+            $userAbsences = $absenceRows->where('user_id', $user->id);
             $entries = $entryRows[$user->id] ?? collect();
             $smartDays = json_decode($user->smartworking_days ?: '[]', true) ?: [];
 
@@ -7096,8 +7178,7 @@ class CentroPageController extends Controller
                 $totals['planned'] += $planned;
                 $workMinutes = $planned;
                 $label = null;
-                $dayAbsences = $absenceRows
-                    ->where('user_id', $user->id)
+                $dayAbsences = $userAbsences
                     ->filter(function ($absence) use ($day) {
                         $startDate = Carbon::parse($absence->start_date)->toDateString();
                         $endDate = Carbon::parse($absence->end_date ?: $absence->start_date)->toDateString();
@@ -7105,8 +7186,17 @@ class CentroPageController extends Controller
                         return $startDate <= $day['iso'] && $endDate >= $day['iso'];
                     });
 
+                // A closure covers the remaining hours after approved absences and corrections.
+                // Existing vacation is included once, even if it overlaps another request.
+                $closed = isset($closures[$day['iso']][$user->id]);
                 foreach ($dayAbsences as $absence) {
+                    if ($closed && in_array($absence->type, ['vacation', 'smart_working', 'travel'], true)) {
+                        continue;
+                    }
                     $minutes = min($planned, $this->absenceMinutesForDay($absence, $day['iso']));
+                    if ($closed && ! ($absence->start_time && $absence->end_time)) {
+                        $minutes = $planned;
+                    }
                     $customCause = $absence->cause_code ? $customCauses->firstWhere('code', $absence->cause_code) : null;
                     if (! in_array($absence->type, ['smart_working', 'travel'], true) && ($absence->type !== 'other' || ! $customCause || $customCause->reduces_presence)) {
                         $workMinutes = max(0, $workMinutes - $minutes);
@@ -7142,7 +7232,16 @@ class CentroPageController extends Controller
                     }
                 }
 
-                if (! $label && (in_array(strtolower($date->englishDayOfWeek), $smartDays, true) || $user->smartworking_day === strtolower($date->englishDayOfWeek))) {
+                if ($closed && $workMinutes > 0) {
+                    $worked = $dayEntries->firstWhere('cause', 'adjustment')?->minutes ?? 0;
+                    $vacation = max(0, $workMinutes - $worked);
+                    $totals['vacation'] += $vacation;
+                    $workMinutes -= $vacation;
+                    if ($vacation > 0) {
+                        $label = $label && ! str_ends_with($label, 'FER') ? 'FER / '.Str::afterLast($label, ' ') : 'FER';
+                    }
+                }
+                if (! $closed && ! $label && (in_array(strtolower($date->englishDayOfWeek), $smartDays, true) || $user->smartworking_day === strtolower($date->englishDayOfWeek))) {
                     $label = 'SMART';
                     $totals['smart_working'] += $planned;
                 }
