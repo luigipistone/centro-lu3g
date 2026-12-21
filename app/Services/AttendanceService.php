@@ -5,6 +5,7 @@ namespace App\Services;
 use Carbon\Carbon;
 use Carbon\CarbonPeriod;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 class AttendanceService
@@ -119,6 +120,10 @@ class AttendanceService
     // Keep closures separate from holidays: their scheduled hours still count as planned.
     public function closureDays(string $from, string $to, ?array $ids = null, ?string $manager = null): array
     {
+        if (! Schema::hasTable('attendance_closures')) {
+            return [];
+        }
+
         $dates = DB::table('attendance_closures')->whereBetween('day', [$from, $to])->pluck('day');
         if ($dates->isEmpty()) {
             return [];

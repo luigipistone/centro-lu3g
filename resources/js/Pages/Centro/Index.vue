@@ -5505,7 +5505,7 @@ function calendarDayStyle(sectionMonth, cell) {
         <div v-else-if="section === 'absences'" class="py-8">
             <div class="mx-auto max-w-[1600px] space-y-6 px-4 sm:px-6 lg:px-8">
                 <div class="surface flex flex-nowrap gap-2 overflow-x-auto p-2 sm:flex-wrap sm:overflow-visible">
-                    <button v-for="tab in [{ value: 'overview', label: 'Richieste', icon: CalendarX2 }, ...(canViewAbsencePresence ? [{ value: 'presence', label: 'Disponibilità e presenze', icon: CalendarDays }] : []), ...(canViewAbsenceReports ? [{ value: 'reports', label: 'Report e dati', icon: FileText }] : []), ...(isSuperadmin ? [{ value: 'rules', label: 'Regole', icon: Settings }, { value: 'closures', label: 'Chiusure aziendali', icon: CalendarX2 }] : [])]" :key="tab.value" type="button" :class="['settings-tab inline-flex items-center gap-2', absenceWorkspaceTab === tab.value ? 'settings-tab-active' : '']" :aria-current="absenceWorkspaceTab === tab.value ? 'page' : undefined" @click="absenceWorkspaceTab = tab.value"><component :is="tab.icon" class="h-4 w-4 shrink-0" :stroke-width="1.7" />{{ tab.label }}</button>
+                    <button v-for="tab in [{ value: 'overview', label: 'Richieste', icon: CalendarX2 }, ...(canViewAbsencePresence ? [{ value: 'presence', label: 'Disponibilità e presenze', icon: CalendarDays }] : []), ...(canViewAbsenceReports ? [{ value: 'reports', label: 'Report e dati', icon: FileText }] : []), ...(isSuperadmin ? [{ value: 'rules', label: 'Regole', icon: Settings }, ...(attendanceClosures ? [{ value: 'closures', label: 'Chiusure aziendali', icon: CalendarX2 }] : [])] : [])]" :key="tab.value" type="button" :class="['settings-tab inline-flex items-center gap-2', absenceWorkspaceTab === tab.value ? 'settings-tab-active' : '']" :aria-current="absenceWorkspaceTab === tab.value ? 'page' : undefined" @click="absenceWorkspaceTab = tab.value"><component :is="tab.icon" class="h-4 w-4 shrink-0" :stroke-width="1.7" />{{ tab.label }}</button>
                 </div>
                 <template v-if="absenceWorkspaceTab === 'overview'">
                 <div class="grid gap-6 lg:grid-cols-2">
@@ -5738,7 +5738,7 @@ function calendarDayStyle(sectionMonth, cell) {
                     :teams="attendanceTeams"
                     :is-superadmin="isSuperadmin"
                 />
-                <AttendanceClosures v-if="isSuperadmin && absenceWorkspaceTab === 'closures'" :closures="attendanceClosures" />
+                <AttendanceClosures v-if="isSuperadmin && attendanceClosures && absenceWorkspaceTab === 'closures'" :closures="attendanceClosures" />
                 <template v-if="isSuperadmin && absenceWorkspaceTab === 'rules'">
                     <div class="grid items-stretch gap-6 lg:grid-cols-2">
                     <section class="surface h-full p-5">

@@ -33,4 +33,8 @@ jobs:
           key: ${{ secrets.PLESK_SSH_KEY }}
           port: 22
           script: |
+            set -e
             bash /var/www/vhosts/lu3g.com/centro.lu3g.com/scripts/deploy-production.sh
+            cd /var/www/vhosts/lu3g.com/centro.lu3g.com
+            /opt/plesk/php/8.3/bin/php artisan db:table attendance_closures --no-interaction >/dev/null
+            echo "Verified attendance_closures schema"

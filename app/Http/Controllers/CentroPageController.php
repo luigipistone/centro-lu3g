@@ -930,9 +930,9 @@ class CentroPageController extends Controller
                 now('Europe/Rome')->subMonths(2)->startOfMonth()->toDateString(), now('Europe/Rome')->addMonths(2)->endOfMonth()->toDateString(),
             ) : [],
             'attendanceSettings' => $section === 'absences' ? app(AttendanceService::class)->settings() : null,
-            'attendanceClosures' => $section === 'absences' && $this->currentUserRole($request) === 'superadmin'
+            'attendanceClosures' => $section === 'absences' && $this->currentUserRole($request) === 'superadmin' && Schema::hasTable('attendance_closures')
                 ? DB::table('attendance_closures')->selectRaw('batch_id, name, min(day) as start_day, max(day) as end_day')
-                    ->groupBy('batch_id', 'name')->orderByDesc('start_day')->get() : [],
+                    ->groupBy('batch_id', 'name')->orderByDesc('start_day')->get() : null,
             'attendanceHolidays' => $section === 'absences' ? DB::table('attendance_holidays')->orderBy('day')->get() : [],
             'taskHolidayRanges' => in_array($section, ['tasks', 'calendar'], true)
                 ? app(AttendanceService::class)->holidayRanges(now()->subYear()->toDateString(), now()->addYears(5)->toDateString()) : [],
@@ -1360,6 +1360,7 @@ class CentroPageController extends Controller
     public function saveAttendanceClosure(Request $request, ?string $batch = null): RedirectResponse
     {
         $this->ensureSuperadmin($request);
+        abort_unless(Schema::hasTable('attendance_closures'), 503);
         $data = $request->validate([
             'name' => ['nullable', 'string', 'max:120'],
             'start_day' => ['required', 'date_format:Y-m-d'],
@@ -1396,6 +1397,7 @@ class CentroPageController extends Controller
     public function destroyAttendanceClosure(Request $request, string $batch): RedirectResponse
     {
         $this->ensureSuperadmin($request);
+        abort_unless(Schema::hasTable('attendance_closures'), 503);
         abort_unless(DB::table('attendance_closures')->where('batch_id', $batch)->delete(), 404);
 
         return back()->with('status', 'Chiusura rimossa. Le richieste individuali restano invariate.');
