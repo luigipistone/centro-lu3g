@@ -1,4 +1,5 @@
 <script setup>
+import ClearFormattingButton from '@/Components/ClearFormattingButton.vue';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import AppDateInput from '@/Components/AppDateInput.vue';
 import AppSelect from '@/Components/AppSelect.vue';
@@ -365,6 +366,7 @@ watch(() => absenceForm.type, () => {
                                     <button type="button" class="icon-btn h-8 w-8" title="Sottolineato" @mousedown.prevent @click="runAbsenceNotesCommand('underline')">
                                         <Underline class="h-4 w-4" :stroke-width="1.7" />
                                     </button>
+                                    <ClearFormattingButton class="icon-btn h-8 w-8" :editor="() => absenceNotesEditor" />
                                     <span class="mx-1 h-5 w-px bg-gray-200"></span>
                                     <button type="button" class="icon-btn h-8 w-8" title="Elenco puntato" @mousedown.prevent @click="runAbsenceNotesCommand('insertUnorderedList')">
                                         <List class="h-4 w-4" :stroke-width="1.7" />

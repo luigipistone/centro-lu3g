@@ -1,4 +1,5 @@
 <script setup>
+import ClearFormattingButton from '@/Components/ClearFormattingButton.vue';
 import AttendanceClosures from '@/Components/AttendanceClosures.vue';
 import { matchesSearch } from '@/utils/search';
 import GoogleCalendarPanel from '@/Components/GoogleCalendarPanel.vue';
@@ -4235,6 +4236,7 @@ function calendarDayStyle(sectionMonth, cell) {
                                     <button type="button" class="icon-btn h-8 w-8" title="Sottolineato" @click="runTaskEditorCommand('underline')">
                                         <Underline class="h-4 w-4" :stroke-width="1.8" />
                                     </button>
+                                    <ClearFormattingButton class="icon-btn h-8 w-8" :editor="() => taskDescriptionEditor" />
                                     <span class="mx-1 h-5 w-px bg-gray-200"></span>
                                     <button type="button" class="icon-btn h-8 w-8" title="Titolo" @click="runTaskEditorCommand('formatBlock', 'h3')">
                                         <Heading3 class="h-4 w-4" :stroke-width="1.8" />
@@ -5045,6 +5047,7 @@ function calendarDayStyle(sectionMonth, cell) {
                                         <button type="button" class="icon-btn h-8 w-8" title="Sottolineato" @click="runCalendarTaskEditorCommand('underline')">
                                             <Underline class="h-4 w-4" :stroke-width="1.7" />
                                         </button>
+                                        <ClearFormattingButton class="icon-btn h-8 w-8" :editor="() => calendarTaskDescriptionEditor" />
                                         <span class="mx-1 h-5 w-px bg-gray-200"></span>
                                         <button type="button" class="icon-btn h-8 w-8" title="Titolo" @click="runCalendarTaskEditorCommand('formatBlock', 'h3')">
                                             <Heading3 class="h-4 w-4" :stroke-width="1.7" />
@@ -5260,6 +5263,7 @@ function calendarDayStyle(sectionMonth, cell) {
                                             <button type="button" class="icon-btn h-8 w-8" title="Sottolineato" @mousedown.prevent @click="runCalendarCommentEditorCommand('new', 'underline')">
                                                 <Underline class="h-4 w-4" :stroke-width="1.7" />
                                             </button>
+                                            <ClearFormattingButton class="icon-btn h-8 w-8" :editor="() => calendarCommentEditorElement('new')" />
                                             <span class="mx-1 h-5 w-px bg-gray-200"></span>
                                             <button type="button" class="icon-btn h-8 w-8" title="Elenco puntato" @mousedown.prevent @click="runCalendarCommentEditorCommand('new', 'insertUnorderedList')">
                                                 <List class="h-4 w-4" :stroke-width="1.7" />
@@ -5316,6 +5320,7 @@ function calendarDayStyle(sectionMonth, cell) {
                                                 <button type="button" class="icon-btn h-8 w-8" title="Sottolineato" @mousedown.prevent @click="runCalendarCommentEditorCommand(comment.id, 'underline')">
                                                     <Underline class="h-4 w-4" :stroke-width="1.7" />
                                                 </button>
+                                                <ClearFormattingButton class="icon-btn h-8 w-8" :editor="() => calendarCommentEditorElement(comment.id)" />
                                                 <span class="mx-1 h-5 w-px bg-gray-200"></span>
                                                 <button type="button" class="icon-btn h-8 w-8" title="Elenco puntato" @mousedown.prevent @click="runCalendarCommentEditorCommand(comment.id, 'insertUnorderedList')">
                                                     <List class="h-4 w-4" :stroke-width="1.7" />

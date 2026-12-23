@@ -1,4 +1,5 @@
 <script setup>
+import ClearFormattingButton from '@/Components/ClearFormattingButton.vue';
 import ProjectClaudePrompt from '@/Components/ProjectClaudePrompt.vue';
 import { matchesSearch } from '@/utils/search';
 import SyncedMeetingDetails from '@/Components/SyncedMeetingDetails.vue';
@@ -4374,6 +4375,7 @@ onUnmounted(() => {
                                     <button type="button" class="toolbar-btn" @click="runProjectDescriptionCommand('bold')"><Bold class="h-4 w-4" /></button>
                                     <button type="button" class="toolbar-btn" @click="runProjectDescriptionCommand('italic')"><Italic class="h-4 w-4" /></button>
                                     <button type="button" class="toolbar-btn" @click="runProjectDescriptionCommand('underline')"><Underline class="h-4 w-4" /></button>
+                                    <ClearFormattingButton class="toolbar-btn" :editor="() => projectDescriptionEditor" />
                                     <button type="button" class="toolbar-btn" @click="runProjectDescriptionCommand('insertUnorderedList')"><List class="h-4 w-4" /></button>
                                     <button type="button" class="toolbar-btn" @click="runProjectDescriptionCommand('insertOrderedList')"><ListOrdered class="h-4 w-4" /></button>
                                     <button type="button" class="toolbar-btn" @click="addProjectDescriptionLink"><Link2 class="h-4 w-4" /></button>
@@ -4564,6 +4566,7 @@ onUnmounted(() => {
                                 <div class="toolbar mb-2">
                                     <button type="button" class="toolbar-btn" @click="runProjectMessageCommand('bold')"><Bold class="h-4 w-4" /></button>
                                     <button type="button" class="toolbar-btn" @click="runProjectMessageCommand('italic')"><Italic class="h-4 w-4" /></button>
+                                    <ClearFormattingButton class="toolbar-btn" :editor="() => projectMessageEditor" />
                                     <button type="button" class="toolbar-btn" @click="runProjectMessageCommand('insertUnorderedList')"><List class="h-4 w-4" /></button>
                                     <button type="button" class="toolbar-btn" @click="addProjectMessageLink"><Link2 class="h-4 w-4" /></button>
                                 </div>
@@ -5016,6 +5019,7 @@ onUnmounted(() => {
                                     <button type="button" class="icon-btn h-8 w-8" title="Sottolineato" @mousedown.prevent @click="runTaskEditorCommand('underline')">
                                         <Underline class="h-4 w-4" :stroke-width="1.7" />
                                     </button>
+                                    <ClearFormattingButton class="icon-btn h-8 w-8" :editor="() => taskDescriptionEditor" />
                                     <span class="mx-1 h-5 w-px bg-gray-200"></span>
                                     <button type="button" class="icon-btn h-8 w-8" title="Elenco puntato" @mousedown.prevent @click="runTaskEditorCommand('insertUnorderedList')">
                                         <List class="h-4 w-4" :stroke-width="1.7" />
@@ -5487,6 +5491,7 @@ onUnmounted(() => {
                                         <button type="button" class="icon-btn h-8 w-8" title="Sottolineato" @mousedown.prevent @click="runAbsenceNotesCommand('underline')">
                                             <Underline class="h-4 w-4" :stroke-width="1.7" />
                                         </button>
+                                        <ClearFormattingButton class="icon-btn h-8 w-8" :editor="() => absenceNotesEditor" />
                                         <span class="mx-1 h-5 w-px bg-gray-200"></span>
                                         <button type="button" class="icon-btn h-8 w-8" title="Elenco puntato" @mousedown.prevent @click="runAbsenceNotesCommand('insertUnorderedList')">
                                             <List class="h-4 w-4" :stroke-width="1.7" />
@@ -5988,6 +5993,7 @@ onUnmounted(() => {
                                 <button type="button" class="icon-btn h-8 w-8" title="Sottolineato" @mousedown.prevent @click="runCommentEditorCommand('new', 'underline')">
                                     <Underline class="h-4 w-4" :stroke-width="1.7" />
                                 </button>
+                                <ClearFormattingButton class="icon-btn h-8 w-8" :editor="() => commentEditorElement('new')" />
                                 <span class="mx-1 h-5 w-px bg-gray-200"></span>
                                 <button type="button" class="icon-btn h-8 w-8" title="Elenco puntato" @mousedown.prevent @click="runCommentEditorCommand('new', 'insertUnorderedList')">
                                     <List class="h-4 w-4" :stroke-width="1.7" />
@@ -6038,6 +6044,7 @@ onUnmounted(() => {
                                     <button type="button" class="icon-btn h-8 w-8" title="Sottolineato" @mousedown.prevent @click="runCommentEditorCommand(comment.id, 'underline')">
                                         <Underline class="h-4 w-4" :stroke-width="1.7" />
                                     </button>
+                                    <ClearFormattingButton class="icon-btn h-8 w-8" :editor="() => commentEditorElement(comment.id)" />
                                     <span class="mx-1 h-5 w-px bg-gray-200"></span>
                                     <button type="button" class="icon-btn h-8 w-8" title="Elenco puntato" @mousedown.prevent @click="runCommentEditorCommand(comment.id, 'insertUnorderedList')">
                                         <List class="h-4 w-4" :stroke-width="1.7" />
@@ -6299,6 +6306,7 @@ onUnmounted(() => {
                                         <button type="button" class="icon-btn h-8 w-8" title="Grassetto" @click="runProjectTaskDrawerCommand('bold')"><Bold class="h-4 w-4" :stroke-width="1.7" /></button>
                                         <button type="button" class="icon-btn h-8 w-8" title="Corsivo" @click="runProjectTaskDrawerCommand('italic')"><Italic class="h-4 w-4" :stroke-width="1.7" /></button>
                                         <button type="button" class="icon-btn h-8 w-8" title="Sottolineato" @click="runProjectTaskDrawerCommand('underline')"><Underline class="h-4 w-4" :stroke-width="1.7" /></button>
+                                        <ClearFormattingButton class="icon-btn h-8 w-8" :editor="() => projectTaskDrawerDescriptionEditor" />
                                         <span class="mx-1 h-5 w-px bg-gray-200"></span>
                                         <button type="button" class="icon-btn h-8 w-8" title="Titolo" @click="runProjectTaskDrawerCommand('formatBlock', 'h3')"><Heading3 class="h-4 w-4" :stroke-width="1.7" /></button>
                                         <button type="button" class="icon-btn h-8 w-8" title="Elenco puntato" @click="runProjectTaskDrawerCommand('insertUnorderedList')"><List class="h-4 w-4" :stroke-width="1.7" /></button>
@@ -6460,6 +6468,7 @@ onUnmounted(() => {
                                 <DriveAttachments v-if="projectTaskDrawerTask?.id" :key="projectTaskDrawerTask.id" scope="tasks" :entity-id="projectTaskDrawerTask.id" class="mb-6" />
                                 <div v-if="projectTaskDrawerFeedTab === 'comments'" class="space-y-3">
                                     <form class="space-y-2" @submit.prevent="addProjectDrawerComment">
+                                        <ClearFormattingButton class="icon-btn h-8 w-8" :editor="() => projectDrawerCommentEditor" />
                                         <div
                                             ref="projectDrawerCommentEditor"
                                             v-description-links

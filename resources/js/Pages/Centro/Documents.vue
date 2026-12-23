@@ -1,4 +1,5 @@
 <script setup>
+import ClearFormattingButton from '@/Components/ClearFormattingButton.vue';
 import { matchesSearch } from '@/utils/search';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import AppSelect from '@/Components/AppSelect.vue';
@@ -580,6 +581,7 @@ function deleteLabel(type) {
                                         <button type="button" class="icon-btn h-8 w-8" title="Sottolineato" @mousedown.prevent @click="runDocumentEditorCommand('underline')">
                                             <Underline class="h-4 w-4" :stroke-width="1.8" />
                                         </button>
+                                        <ClearFormattingButton class="icon-btn h-8 w-8" :editor="() => documentDescriptionEditor" />
                                         <span class="mx-1 h-5 w-px bg-gray-200"></span>
                                         <button type="button" class="icon-btn h-8 w-8" title="Elenco puntato" @mousedown.prevent @click="runDocumentEditorCommand('insertUnorderedList')">
                                             <List class="h-4 w-4" :stroke-width="1.8" />
@@ -762,6 +764,7 @@ function deleteLabel(type) {
                                         <button type="button" class="icon-btn h-8 w-8" title="Sottolineato" @mousedown.prevent @click="runMessageEditorCommand('underline')">
                                             <Underline class="h-4 w-4" :stroke-width="1.8" />
                                         </button>
+                                        <ClearFormattingButton class="icon-btn h-8 w-8" :editor="() => messageBodyEditor" />
                                         <span class="mx-1 h-5 w-px bg-gray-200"></span>
                                         <button type="button" class="icon-btn h-8 w-8" title="Elenco puntato" @mousedown.prevent @click="runMessageEditorCommand('insertUnorderedList')">
                                             <List class="h-4 w-4" :stroke-width="1.8" />

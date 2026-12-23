@@ -1,4 +1,5 @@
 <script setup>
+import ClearFormattingButton from '@/Components/ClearFormattingButton.vue';
 import { matchesSearch } from '@/utils/search';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import ClearableSearchInput from '@/Components/ClearableSearchInput.vue';
@@ -30,7 +31,6 @@ import {
     ListOrdered,
     Plus,
     Quote,
-    RemoveFormatting,
     Settings2,
     StickyNote,
     Strikethrough,
@@ -240,7 +240,6 @@ const noteToolbar = [
     ['justifyCenter', AlignCenter, 'Allinea al centro'],
     ['justifyRight', AlignRight, 'Allinea a destra'],
     ['createLink', Link2, 'Link'],
-    ['removeFormat', RemoveFormatting, 'Pulisci formato'],
 ];
 
 function normalizeWidgets(source = []) {
@@ -1153,6 +1152,7 @@ watch(
                                     <component :is="icon" class="h-4 w-4" :stroke-width="1.8" />
                                     <span class="sr-only">{{ label }}</span>
                                 </button>
+                                <ClearFormattingButton class="icon-btn h-8 w-8" :editor="() => noteEditor" />
                                 <span v-if="savingNote" class="ml-auto px-2 text-[11px] font-semibold text-gray-400">Salvataggio...</span>
                             </div>
 
